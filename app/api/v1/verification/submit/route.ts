@@ -8,6 +8,21 @@ import { sendApplicationReceivedEmail } from '@/lib/email/mailer';
 
 export async function POST(request: Request) {
   try {
+    // Eliminate legacy bypass of the Phase 2 consent-first KYC gate in production
+    if (
+      process.env.VERCEL_ENV === 'production' ||
+      process.env.AHCS_DISABLE_LEGACY_KYC_BYPASS === 'true'
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'LEGACY_KYC_DISABLED',
+          error: 'Legacy document submission is disabled. Use the Phase 2 KYC enrollment workflow once live private storage and scanning are active.',
+        },
+        { status: 503 }
+      );
+    }
+
     const auth = await getCurrentUser();
     if (!auth) {
       return NextResponse.json(

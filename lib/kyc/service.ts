@@ -1,6 +1,5 @@
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import type { EnrollmentDocCategory, KycStage, MalwareScanStatus } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
@@ -23,6 +22,8 @@ import {
   createSignedEvidenceToken,
   deleteEncryptedObject,
   getDecryptedObject,
+  getSafeFixtureStoreDir,
+  isUnscannedFixtureApprovalAllowed,
   ObjectPurpose,
   putEncryptedObject,
 } from './object-storage';
@@ -56,6 +57,7 @@ export interface KycDraftView {
   consentNoticeVersion: string;
   retentionPolicyVersion: string;
   consentedAt: string | null;
+  assignedReviewerId: string | null;
   resubmissionNote: string | null;
   rejectionReason: string | null;
   duplicateEscalated: boolean;
@@ -108,9 +110,7 @@ interface LocalKycFixtureData {
 }
 
 function getLocalFixturePath(): string {
-  const dir =
-    process.env.AHCS_KYC_FIXTURE_DIR?.trim() ||
-    path.join(os.tmpdir(), 'ahcs-kyc-encrypted-fixture');
+  const dir = getSafeFixtureStoreDir();
   fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, 'kyc_metadata_fixture.json');
 }
@@ -168,13 +168,14 @@ function emptyDraft(userId: string): KycDraftView {
     hasPhotoUpload: false,
     photoObjectKey: null,
     photoCaptureSource: null,
-    livenessVerified: false, // NEVER faked!
+    livenessVerified: false,
     consentIdentityVerif: false,
     consentPhoto: false,
     consentOptionalComms: false,
     consentNoticeVersion: CONSENT_NOTICE_VERSION,
     retentionPolicyVersion: RETENTION_POLICY_VERSION,
     consentedAt: null,
+    assignedReviewerId: null,
     resubmissionNote: null,
     rejectionReason: null,
     duplicateEscalated: false,
@@ -194,7 +195,11 @@ export async function getKycDraftForUser(userId: string): Promise<KycDraftView> 
       include: {
         profile: true,
         kycDraft: true,
-        clientIdRecord: { include: { cards: { where: { status: { not: 'REPLACED' } }, orderBy: { version: 'desc' }, take: 1 } } },
+        clientIdRecord: {
+          include: {
+            cards: { where: { status: { not: 'REPLACED' } }, orderBy: { version: 'desc' }, take: 1 },
+          },
+        },
         encryptedObjects: true,
       },
     });
@@ -234,6 +239,7 @@ export async function getKycDraftForUser(userId: string): Promise<KycDraftView> 
       consentNoticeVersion: d?.consentNoticeVersion || CONSENT_NOTICE_VERSION,
       retentionPolicyVersion: d?.retentionPolicyVersion || RETENTION_POLICY_VERSION,
       consentedAt: d?.consentedAt?.toISOString() || null,
+      assignedReviewerId: d?.assignedReviewerId || null,
       resubmissionNote: d?.resubmissionNote || null,
       rejectionReason: d?.rejectionReason || null,
       duplicateEscalated: Boolean(d?.duplicateEscalated),
@@ -260,6 +266,116 @@ export async function getKycDraftForUser(userId: string): Promise<KycDraftView> 
     clientId: cid?.clientId || draft.clientId || null,
     cardStatus: card?.status || draft.cardStatus || null,
   };
+}
+
+/**
+ * Consent-First Gate: saves explicit affirmative consent BEFORE any identity document
+ * upload or portrait camera capture/upload is allowed by the server.
+ */
+export async function recordKycConsentStep(
+  userId: string,
+  params: {
+    consentIdentityVerif: boolean;
+    consentPhoto: boolean;
+    consentOptionalComms: boolean;
+    language?: string;
+    ipAddress?: string | null;
+    userAgent?: string | null;
+  }
+): Promise<KycDraftView> {
+  const lang = params.language === 'hi' ? 'hi' : 'en';
+
+  if (isPersistentDbMode()) {
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.kycEnrollmentDraft.findUnique({ where: { userId } });
+      if (existing && (existing.stage === 'APPROVED' || existing.stage === 'REJECTED')) {
+        throw new PersistentDatabaseError('Finalized KYC applications cannot be modified.', 409, 'KYC_FINALIZED');
+      }
+
+      const now = new Date();
+      await tx.kycEnrollmentDraft.upsert({
+        where: { userId },
+        update: {
+          consentIdentityVerif: Boolean(params.consentIdentityVerif),
+          consentPhoto: Boolean(params.consentPhoto),
+          consentOptionalComms: Boolean(params.consentOptionalComms),
+          consentNoticeVersion: CONSENT_NOTICE_VERSION,
+          retentionPolicyVersion: RETENTION_POLICY_VERSION,
+          consentedAt: params.consentIdentityVerif || params.consentPhoto ? now : existing?.consentedAt || null,
+        },
+        create: {
+          userId,
+          stage: 'OTP_VERIFIED',
+          consentIdentityVerif: Boolean(params.consentIdentityVerif),
+          consentPhoto: Boolean(params.consentPhoto),
+          consentOptionalComms: Boolean(params.consentOptionalComms),
+          consentNoticeVersion: CONSENT_NOTICE_VERSION,
+          retentionPolicyVersion: RETENTION_POLICY_VERSION,
+          consentedAt: params.consentIdentityVerif || params.consentPhoto ? now : null,
+        },
+      });
+
+      const entries = [
+        { type: 'IDENTITY_VERIFICATION', granted: Boolean(params.consentIdentityVerif) },
+        { type: 'PORTRAIT_CAPTURE', granted: Boolean(params.consentPhoto) },
+        { type: 'OPTIONAL_COMMS', granted: Boolean(params.consentOptionalComms) },
+      ];
+      await tx.kycConsentRecord.createMany({
+        data: entries.map((e) => ({
+          userId,
+          consentType: e.type,
+          granted: e.granted,
+          noticeVersion: CONSENT_NOTICE_VERSION,
+          language: lang,
+          ipAddress: params.ipAddress || null,
+          userAgent: params.userAgent || null,
+        })),
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: userId,
+          action: 'KYC_CONSENT_UPDATED',
+          entityType: 'KycEnrollmentDraft',
+          entityId: userId,
+          ipAddress: params.ipAddress || null,
+          userAgent: params.userAgent || null,
+          metadata: {
+            identityConsent: Boolean(params.consentIdentityVerif),
+            photoConsent: Boolean(params.consentPhoto),
+            optionalComms: Boolean(params.consentOptionalComms),
+            noticeVersion: CONSENT_NOTICE_VERSION,
+          },
+        },
+      });
+    });
+
+    return getKycDraftForUser(userId);
+  }
+
+  const fixture = readLocalFixture();
+  const current = fixture.drafts[userId] || emptyDraft(userId);
+  if (current.stage === 'APPROVED' || current.stage === 'REJECTED') {
+    throw new PersistentDatabaseError('Finalized KYC applications cannot be modified.', 409, 'KYC_FINALIZED');
+  }
+  const nowIso = new Date().toISOString();
+  fixture.drafts[userId] = {
+    ...current,
+    consentIdentityVerif: Boolean(params.consentIdentityVerif),
+    consentPhoto: Boolean(params.consentPhoto),
+    consentOptionalComms: Boolean(params.consentOptionalComms),
+    consentNoticeVersion: CONSENT_NOTICE_VERSION,
+    retentionPolicyVersion: RETENTION_POLICY_VERSION,
+    consentedAt: params.consentIdentityVerif || params.consentPhoto ? nowIso : current.consentedAt,
+    updatedAt: nowIso,
+  };
+  fixture.consents.push(
+    { id: crypto.randomUUID(), userId, consentType: 'IDENTITY_VERIFICATION', granted: Boolean(params.consentIdentityVerif), noticeVersion: CONSENT_NOTICE_VERSION, language: lang, withdrawnAt: null, createdAt: nowIso },
+    { id: crypto.randomUUID(), userId, consentType: 'PORTRAIT_CAPTURE', granted: Boolean(params.consentPhoto), noticeVersion: CONSENT_NOTICE_VERSION, language: lang, withdrawnAt: null, createdAt: nowIso },
+    { id: crypto.randomUUID(), userId, consentType: 'OPTIONAL_COMMS', granted: Boolean(params.consentOptionalComms), noticeVersion: CONSENT_NOTICE_VERSION, language: lang, withdrawnAt: null, createdAt: nowIso }
+  );
+  writeLocalFixture(fixture);
+  return getKycDraftForUser(userId);
 }
 
 export async function saveKycProfileStep(
@@ -304,13 +420,7 @@ export async function saveKycProfileStep(
 
       await tx.profile.upsert({
         where: { userId },
-        update: {
-          fullName,
-          dateOfBirth: new Date(input.dateOfBirth),
-          city,
-          state,
-          pincode: pinCode,
-        },
+        update: { fullName, dateOfBirth: new Date(input.dateOfBirth), city, state, pincode: pinCode },
         create: {
           userId,
           fullName,
@@ -420,13 +530,16 @@ export async function saveKycDocumentMetaStep(
     await prisma.$transaction(async (tx) => {
       const existing = await tx.kycEnrollmentDraft.findUnique({ where: { userId } });
       if (!existing || existing.guardianRequired) {
+        throw new PersistentDatabaseError('Complete the 18+ applicant profile step first.', 400, 'PROFILE_STEP_REQUIRED');
+      }
+      if (!existing.consentIdentityVerif) {
         throw new PersistentDatabaseError(
-          'Complete the 18+ applicant profile step before selecting an identity document.',
+          'Identity verification consent must be affirmatively granted before providing document details.',
           400,
-          'PROFILE_STEP_REQUIRED'
+          'CONSENT_REQUIRED_BEFORE_UPLOAD'
         );
       }
-      if (existing.stage === 'SUBMITTED' || existing.stage === 'UNDER_REVIEW' || existing.stage === 'APPROVED' || existing.stage === 'REJECTED') {
+      if (['SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'].includes(existing.stage)) {
         throw new PersistentDatabaseError('Application cannot be modified in its current stage.', 409, 'KYC_LOCKED');
       }
 
@@ -465,13 +578,16 @@ export async function saveKycDocumentMetaStep(
   const fixture = readLocalFixture();
   const current = fixture.drafts[userId] || emptyDraft(userId);
   if (current.guardianRequired || current.lastStepCompleted < 2) {
+    throw new PersistentDatabaseError('Complete the 18+ applicant profile step first.', 400, 'PROFILE_STEP_REQUIRED');
+  }
+  if (!current.consentIdentityVerif) {
     throw new PersistentDatabaseError(
-      'Complete the 18+ applicant profile step before selecting an identity document.',
+      'Identity verification consent must be affirmatively granted before providing document details.',
       400,
-      'PROFILE_STEP_REQUIRED'
+      'CONSENT_REQUIRED_BEFORE_UPLOAD'
     );
   }
-  if (current.stage === 'SUBMITTED' || current.stage === 'UNDER_REVIEW' || current.stage === 'APPROVED' || current.stage === 'REJECTED') {
+  if (['SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'].includes(current.stage)) {
     throw new PersistentDatabaseError('Application cannot be modified in its current stage.', 409, 'KYC_LOCKED');
   }
 
@@ -496,29 +612,46 @@ export async function saveKycDocumentMetaStep(
 
 export async function uploadKycEncryptedFile(params: {
   userId: string;
+  accountIdentifier?: string | null;
   purpose: ObjectPurpose;
   buffer: Buffer;
   declaredMime?: string;
   captureSource?: 'CAMERA' | 'UPLOAD';
 }): Promise<KycDraftView> {
-  // Encrypt and validate magic bytes BEFORE touching DB/metadata
+  // 1. Check consent BEFORE storing anything!
+  const currentDraft = await getKycDraftForUser(params.userId);
+  if (currentDraft.guardianRequired || currentDraft.lastStepCompleted < 2) {
+    throw new PersistentDatabaseError('Complete adult profile step first.', 400, 'PROFILE_STEP_REQUIRED');
+  }
+  if (['SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'].includes(currentDraft.stage)) {
+    throw new PersistentDatabaseError('Application is locked in its current stage.', 409, 'KYC_LOCKED');
+  }
+  if (params.purpose === 'IDENTITY_DOC' && !currentDraft.consentIdentityVerif) {
+    throw new PersistentDatabaseError(
+      'Identity verification consent is required BEFORE uploading an identity document.',
+      400,
+      'CONSENT_REQUIRED_BEFORE_UPLOAD'
+    );
+  }
+  if (params.purpose === 'PORTRAIT_PHOTO' && !currentDraft.consentPhoto) {
+    throw new PersistentDatabaseError(
+      'Portrait photograph consent is required BEFORE capturing or uploading a portrait.',
+      400,
+      'CONSENT_REQUIRED_BEFORE_UPLOAD'
+    );
+  }
+
+  // 2. Encrypt & validate binary magic bytes (refuses production unconditionally!)
   const stored = putEncryptedObject({
     buffer: params.buffer,
     declaredMime: params.declaredMime,
     purpose: params.purpose,
+    accountIdentifier: params.accountIdentifier,
   });
 
   if (isPersistentDbMode()) {
     try {
       await prisma.$transaction(async (tx) => {
-        const draft = await tx.kycEnrollmentDraft.findUnique({ where: { userId: params.userId } });
-        if (!draft || draft.guardianRequired) {
-          throw new PersistentDatabaseError('Complete adult profile step first.', 400, 'PROFILE_STEP_REQUIRED');
-        }
-        if (draft.stage === 'SUBMITTED' || draft.stage === 'UNDER_REVIEW' || draft.stage === 'APPROVED' || draft.stage === 'REJECTED') {
-          throw new PersistentDatabaseError('Application is locked in its current stage.', 409, 'KYC_LOCKED');
-        }
-
         await tx.encryptedObjectMeta.create({
           data: {
             ownerUserId: params.userId,
@@ -541,13 +674,13 @@ export async function uploadKycEncryptedFile(params: {
               ? {
                   documentObjectKey: stored.objectKey,
                   stage: 'PHOTO_PENDING',
-                  lastStepCompleted: Math.max(draft.lastStepCompleted, 3),
+                  lastStepCompleted: Math.max(currentDraft.lastStepCompleted, 3),
                 }
               : {
                   photoObjectKey: stored.objectKey,
                   photoCaptureSource: params.captureSource || 'UPLOAD',
                   livenessVerified: false,
-                  lastStepCompleted: Math.max(draft.lastStepCompleted, 4),
+                  lastStepCompleted: Math.max(currentDraft.lastStepCompleted, 4),
                 },
         });
 
@@ -577,15 +710,6 @@ export async function uploadKycEncryptedFile(params: {
 
   const fixture = readLocalFixture();
   const current = fixture.drafts[params.userId] || emptyDraft(params.userId);
-  if (current.guardianRequired || current.lastStepCompleted < 2) {
-    deleteEncryptedObject(stored.objectKey);
-    throw new PersistentDatabaseError('Complete adult profile step first.', 400, 'PROFILE_STEP_REQUIRED');
-  }
-  if (current.stage === 'SUBMITTED' || current.stage === 'UNDER_REVIEW' || current.stage === 'APPROVED' || current.stage === 'REJECTED') {
-    deleteEncryptedObject(stored.objectKey);
-    throw new PersistentDatabaseError('Application is locked in its current stage.', 409, 'KYC_LOCKED');
-  }
-
   fixture.objects[stored.objectKey] = {
     ownerUserId: params.userId,
     objectKey: stored.objectKey,
@@ -598,7 +722,6 @@ export async function uploadKycEncryptedFile(params: {
     scanStatus: stored.scanStatus,
     createdAt: new Date().toISOString(),
   };
-
   fixture.drafts[params.userId] = {
     ...current,
     ...(params.purpose === 'IDENTITY_DOC'
@@ -631,6 +754,13 @@ export async function saveKycConsentAndSubmit(params: {
   ipAddress?: string | null;
   userAgent?: string | null;
 }): Promise<KycDraftView> {
+  if (process.env.VERCEL_ENV === 'production') {
+    throw new PersistentDatabaseError(
+      'KYC submission is disabled in production until private storage, malware scanning, and live OTP integrations are active.',
+      503,
+      'KYC_SUBMISSION_DISABLED_PROD'
+    );
+  }
   if (!params.consentIdentityVerif || !params.consentPhoto) {
     throw new PersistentDatabaseError(
       'Both identity verification consent and portrait photograph consent must be affirmatively checked before submission.',
@@ -644,15 +774,9 @@ export async function saveKycConsentAndSubmit(params: {
   if (isPersistentDbMode()) {
     await prisma.$transaction(async (tx) => {
       const draft = await tx.kycEnrollmentDraft.findUnique({ where: { userId: params.userId } });
-      if (!draft) {
-        throw new PersistentDatabaseError('No enrollment draft found.', 400, 'DRAFT_NOT_FOUND');
-      }
+      if (!draft) throw new PersistentDatabaseError('No enrollment draft found.', 400, 'DRAFT_NOT_FOUND');
       if (draft.guardianRequired) {
-        throw new PersistentDatabaseError(
-          'Minors (<18) are routed to manual guardian consent review and cannot self-submit.',
-          400,
-          'GUARDIAN_WORKFLOW_REQUIRED'
-        );
+        throw new PersistentDatabaseError('Minors (<18) are routed to manual guardian consent review.', 400, 'GUARDIAN_WORKFLOW_REQUIRED');
       }
       if (!draft.selectedDocCategory || !draft.documentObjectKey) {
         throw new PersistentDatabaseError('Upload one valid identity proof document before submitting.', 400, 'DOCUMENT_REQUIRED');
@@ -665,33 +789,9 @@ export async function saveKycConsentAndSubmit(params: {
       const now = new Date();
       await tx.kycConsentRecord.createMany({
         data: [
-          {
-            userId: params.userId,
-            consentType: 'IDENTITY_VERIFICATION',
-            granted: true,
-            noticeVersion: CONSENT_NOTICE_VERSION,
-            language: lang,
-            ipAddress: params.ipAddress || null,
-            userAgent: params.userAgent || null,
-          },
-          {
-            userId: params.userId,
-            consentType: 'PORTRAIT_CAPTURE',
-            granted: true,
-            noticeVersion: CONSENT_NOTICE_VERSION,
-            language: lang,
-            ipAddress: params.ipAddress || null,
-            userAgent: params.userAgent || null,
-          },
-          {
-            userId: params.userId,
-            consentType: 'OPTIONAL_COMMS',
-            granted: Boolean(params.consentOptionalComms),
-            noticeVersion: CONSENT_NOTICE_VERSION,
-            language: lang,
-            ipAddress: params.ipAddress || null,
-            userAgent: params.userAgent || null,
-          },
+          { userId: params.userId, consentType: 'IDENTITY_VERIFICATION', granted: true, noticeVersion: CONSENT_NOTICE_VERSION, language: lang, ipAddress: params.ipAddress || null, userAgent: params.userAgent || null },
+          { userId: params.userId, consentType: 'PORTRAIT_CAPTURE', granted: true, noticeVersion: CONSENT_NOTICE_VERSION, language: lang, ipAddress: params.ipAddress || null, userAgent: params.userAgent || null },
+          { userId: params.userId, consentType: 'OPTIONAL_COMMS', granted: Boolean(params.consentOptionalComms), noticeVersion: CONSENT_NOTICE_VERSION, language: lang, ipAddress: params.ipAddress || null, userAgent: params.userAgent || null },
         ],
       });
 
@@ -699,6 +799,7 @@ export async function saveKycConsentAndSubmit(params: {
         where: { userId: params.userId },
         data: {
           stage: 'SUBMITTED',
+          assignedReviewerId: null, // Reset assignment on resubmission for fresh atomic claim
           consentIdentityVerif: true,
           consentPhoto: true,
           consentOptionalComms: Boolean(params.consentOptionalComms),
@@ -719,11 +820,7 @@ export async function saveKycConsentAndSubmit(params: {
           entityId: params.userId,
           ipAddress: params.ipAddress || null,
           userAgent: params.userAgent || null,
-          metadata: {
-            noticeVersion: CONSENT_NOTICE_VERSION,
-            optionalComms: Boolean(params.consentOptionalComms),
-            duplicateEscalated: draft.duplicateEscalated,
-          },
+          metadata: { noticeVersion: CONSENT_NOTICE_VERSION, optionalComms: Boolean(params.consentOptionalComms), duplicateEscalated: draft.duplicateEscalated },
         },
       });
     });
@@ -733,34 +830,17 @@ export async function saveKycConsentAndSubmit(params: {
 
   const fixture = readLocalFixture();
   const draft = fixture.drafts[params.userId];
-  if (!draft) {
-    throw new PersistentDatabaseError('No enrollment draft found.', 400, 'DRAFT_NOT_FOUND');
-  }
-  if (draft.guardianRequired) {
-    throw new PersistentDatabaseError(
-      'Minors (<18) are routed to manual guardian consent review and cannot self-submit.',
-      400,
-      'GUARDIAN_WORKFLOW_REQUIRED'
-    );
-  }
-  if (!draft.selectedDocCategory || !draft.documentObjectKey) {
-    throw new PersistentDatabaseError('Upload one valid identity proof document before submitting.', 400, 'DOCUMENT_REQUIRED');
-  }
-  if (!draft.photoObjectKey) {
-    throw new PersistentDatabaseError('Upload or capture a portrait photograph before submitting.', 400, 'PHOTO_REQUIRED');
-  }
+  if (!draft) throw new PersistentDatabaseError('No enrollment draft found.', 400, 'DRAFT_NOT_FOUND');
+  if (draft.guardianRequired) throw new PersistentDatabaseError('Minors (<18) are routed to manual guardian consent review.', 400, 'GUARDIAN_WORKFLOW_REQUIRED');
+  if (!draft.selectedDocCategory || !draft.documentObjectKey) throw new PersistentDatabaseError('Upload one valid identity proof document before submitting.', 400, 'DOCUMENT_REQUIRED');
+  if (!draft.photoObjectKey) throw new PersistentDatabaseError('Upload or capture a portrait photograph before submitting.', 400, 'PHOTO_REQUIRED');
   assertValidKycTransition(draft.stage, 'SUBMITTED');
 
   const nowIso = new Date().toISOString();
-  fixture.consents.push(
-    { id: crypto.randomUUID(), userId: params.userId, consentType: 'IDENTITY_VERIFICATION', granted: true, noticeVersion: CONSENT_NOTICE_VERSION, language: lang, withdrawnAt: null, createdAt: nowIso },
-    { id: crypto.randomUUID(), userId: params.userId, consentType: 'PORTRAIT_CAPTURE', granted: true, noticeVersion: CONSENT_NOTICE_VERSION, language: lang, withdrawnAt: null, createdAt: nowIso },
-    { id: crypto.randomUUID(), userId: params.userId, consentType: 'OPTIONAL_COMMS', granted: Boolean(params.consentOptionalComms), noticeVersion: CONSENT_NOTICE_VERSION, language: lang, withdrawnAt: null, createdAt: nowIso }
-  );
-
   fixture.drafts[params.userId] = {
     ...draft,
     stage: 'SUBMITTED',
+    assignedReviewerId: null,
     consentIdentityVerif: true,
     consentPhoto: true,
     consentOptionalComms: Boolean(params.consentOptionalComms),
@@ -788,26 +868,13 @@ export async function createKycPrivacyRequest(params: {
   if (isPersistentDbMode()) {
     return prisma.$transaction(async (tx) => {
       const req = await tx.privacyRequest.create({
-        data: {
-          userId: params.userId,
-          requestType: params.requestType,
-          reason: params.reason?.trim() || null,
-        },
+        data: { userId: params.userId, requestType: params.requestType, reason: params.reason?.trim() || null },
       });
       if (params.requestType === 'WITHDRAW_CONSENT') {
-        await tx.kycConsentRecord.updateMany({
-          where: { userId: params.userId, withdrawnAt: null },
-          data: { withdrawnAt: new Date() },
-        });
+        await tx.kycConsentRecord.updateMany({ where: { userId: params.userId, withdrawnAt: null }, data: { withdrawnAt: new Date() } });
       }
       await tx.auditLog.create({
-        data: {
-          actorId: params.userId,
-          action: `PRIVACY_${params.requestType}`,
-          entityType: 'PrivacyRequest',
-          entityId: req.id,
-          metadata: { requestType: params.requestType },
-        },
+        data: { actorId: params.userId, action: `PRIVACY_${params.requestType}`, entityType: 'PrivacyRequest', entityId: req.id, metadata: { requestType: params.requestType } },
       });
       return req;
     });
@@ -825,40 +892,60 @@ export async function createKycPrivacyRequest(params: {
   fixture.privacyRequests.push(row);
   if (params.requestType === 'WITHDRAW_CONSENT') {
     for (const c of fixture.consents) {
-      if (c.userId === params.userId && !c.withdrawnAt) {
-        c.withdrawnAt = new Date().toISOString();
-      }
+      if (c.userId === params.userId && !c.withdrawnAt) c.withdrawnAt = new Date().toISOString();
     }
   }
   writeLocalFixture(fixture);
   return row;
 }
 
+/**
+ * Enforces STRICT owner OR currently-assigned reviewer check on EVERY evidence fetch,
+ * even when presenting a valid short-lived signed token.
+ */
 export async function retrieveAuthorizedEvidence(params: {
   objectKey: string;
   actorUserId: string;
   isReviewer: boolean;
 }): Promise<{ buffer: Buffer; mimeType: string }> {
+  if (process.env.VERCEL_ENV === 'production') {
+    throw new PersistentDatabaseError(
+      'Private KYC evidence retrieval is disabled in production.',
+      503,
+      'PRIVATE_STORAGE_NOT_IMPLEMENTED'
+    );
+  }
+
   if (isPersistentDbMode()) {
     const meta = await prisma.encryptedObjectMeta.findUnique({ where: { objectKey: params.objectKey } });
-    if (!meta || meta.deletedAt) {
-      throw new PersistentDatabaseError('Evidence object not found.', 404, 'OBJECT_NOT_FOUND');
+    if (!meta || meta.deletedAt) throw new PersistentDatabaseError('Evidence object not found.', 404, 'OBJECT_NOT_FOUND');
+
+    const isOwner = meta.ownerUserId === params.actorUserId;
+    if (!isOwner) {
+      if (!params.isReviewer) {
+        throw new PersistentDatabaseError('FORBIDDEN: Not authorized to view this evidence.', 403, 'FORBIDDEN');
+      }
+      const ownerDraft = await prisma.kycEnrollmentDraft.findUnique({
+        where: { userId: meta.ownerUserId },
+        select: { assignedReviewerId: true },
+      });
+      if (!ownerDraft || ownerDraft.assignedReviewerId !== params.actorUserId) {
+        throw new PersistentDatabaseError(
+          'FORBIDDEN: Evidence is accessible only to the reviewer currently assigned to this case.',
+          403,
+          'NOT_ASSIGNED_REVIEWER'
+        );
+      }
     }
-    if (meta.ownerUserId !== params.actorUserId && !params.isReviewer) {
-      throw new PersistentDatabaseError('FORBIDDEN: Not authorized to view this evidence.', 403, 'FORBIDDEN');
-    }
-    const buffer = getDecryptedObject({
-      objectKey: meta.objectKey,
-      ivB64: meta.ivB64,
-      authTagB64: meta.authTagB64,
-    });
+
+    const buffer = getDecryptedObject({ objectKey: meta.objectKey, ivB64: meta.ivB64, authTagB64: meta.authTagB64 });
     await prisma.auditLog.create({
       data: {
         actorId: params.actorUserId,
         action: 'KYC_EVIDENCE_VIEWED',
         entityType: 'EncryptedObjectMeta',
         entityId: meta.objectKey,
-        metadata: { purpose: meta.purpose, viewerIsOwner: meta.ownerUserId === params.actorUserId },
+        metadata: { purpose: meta.purpose, viewerIsOwner: isOwner },
       },
     });
     return { buffer, mimeType: meta.mimeType };
@@ -866,124 +953,314 @@ export async function retrieveAuthorizedEvidence(params: {
 
   const fixture = readLocalFixture();
   const meta = fixture.objects[params.objectKey];
-  if (!meta) {
-    throw new PersistentDatabaseError('Evidence object not found.', 404, 'OBJECT_NOT_FOUND');
+  if (!meta) throw new PersistentDatabaseError('Evidence object not found.', 404, 'OBJECT_NOT_FOUND');
+
+  const isOwner = meta.ownerUserId === params.actorUserId;
+  if (!isOwner) {
+    if (!params.isReviewer) {
+      throw new PersistentDatabaseError('FORBIDDEN: Not authorized to view this evidence.', 403, 'FORBIDDEN');
+    }
+    const ownerDraft = fixture.drafts[meta.ownerUserId];
+    if (!ownerDraft || ownerDraft.assignedReviewerId !== params.actorUserId) {
+      throw new PersistentDatabaseError(
+        'FORBIDDEN: Evidence is accessible only to the reviewer currently assigned to this case.',
+        403,
+        'NOT_ASSIGNED_REVIEWER'
+      );
+    }
   }
-  if (meta.ownerUserId !== params.actorUserId && !params.isReviewer) {
-    throw new PersistentDatabaseError('FORBIDDEN: Not authorized to view this evidence.', 403, 'FORBIDDEN');
-  }
-  const buffer = getDecryptedObject({
-    objectKey: meta.objectKey,
-    ivB64: meta.ivB64,
-    authTagB64: meta.authTagB64,
-  });
+
+  const buffer = getDecryptedObject({ objectKey: meta.objectKey, ivB64: meta.ivB64, authTagB64: meta.authTagB64 });
   return { buffer, mimeType: meta.mimeType };
 }
 
-export async function listOfficerKycQueue(reviewerUserId: string) {
+/**
+ * Reviewer queue isolation:
+ * - Unassigned cases expose MINIMUM summary only (no name/DOB/city, no evidence URLs).
+ * - Cases assigned to THIS reviewer include full masked review details + 120s session-bound signed evidence URLs.
+ * - Cases assigned to OTHER reviewers are COMPLETELY hidden.
+ */
+export async function listOfficerKycQueue(reviewerUserId: string, sessionId: string) {
   const buildSignedUrl = (objectKey: string | null) =>
     objectKey
       ? `/api/v1/kyc/evidence/${objectKey}?sig=${encodeURIComponent(
-          createSignedEvidenceToken(objectKey, reviewerUserId, 120)
+          createSignedEvidenceToken(objectKey, reviewerUserId, sessionId, 120)
         )}`
       : null;
 
   if (isPersistentDbMode()) {
     const drafts = await prisma.kycEnrollmentDraft.findMany({
-      where: { stage: { in: ['SUBMITTED', 'UNDER_REVIEW', 'GUARDIAN_REQUIRED'] } },
+      where: {
+        stage: { in: ['SUBMITTED', 'UNDER_REVIEW', 'GUARDIAN_REQUIRED'] },
+        OR: [{ assignedReviewerId: null }, { assignedReviewerId: reviewerUserId }],
+      },
       include: { user: { include: { profile: true } } },
       orderBy: { submittedAt: 'asc' },
     });
 
-    return drafts.map((d) => ({
-      userId: d.userId,
-      stage: d.stage,
-      fullName: d.user.profile?.fullName || 'Applicant',
-      displayCardName: d.displayCardName,
-      dateOfBirth: d.user.profile?.dateOfBirth?.toISOString().split('T')[0] || null,
-      city: d.user.profile?.city || null,
-      state: d.user.profile?.state || null,
-      guardianRequired: d.guardianRequired,
-      selectedDocCategory: d.selectedDocCategory,
-      docPurposeNote: d.docPurposeNote,
-      docNumberMasked: d.docNumberMasked,
-      duplicateEscalated: d.duplicateEscalated,
-      photoCaptureSource: d.photoCaptureSource,
-      livenessVerified: false,
-      consentIdentityVerif: d.consentIdentityVerif,
-      consentPhoto: d.consentPhoto,
-      submittedAt: d.submittedAt?.toISOString() || null,
-      documentPreviewUrl: buildSignedUrl(d.documentObjectKey),
-      photoPreviewUrl: buildSignedUrl(d.photoObjectKey),
-    }));
+    return drafts.map((d) => {
+      const assignedToMe = d.assignedReviewerId === reviewerUserId;
+      if (!assignedToMe) {
+        return {
+          userId: d.userId,
+          stage: d.stage,
+          assignedToMe: false,
+          selectedDocCategory: d.selectedDocCategory,
+          docNumberMasked: d.docNumberMasked ? `****${d.docNumberMasked.slice(-4)}` : null,
+          duplicateEscalated: d.duplicateEscalated,
+          guardianRequired: d.guardianRequired,
+          submittedAt: d.submittedAt?.toISOString() || null,
+          fullName: null,
+          displayCardName: null,
+          dateOfBirth: null,
+          city: null,
+          state: null,
+          docPurposeNote: null,
+          photoCaptureSource: null,
+          livenessVerified: false,
+          consentIdentityVerif: d.consentIdentityVerif,
+          consentPhoto: d.consentPhoto,
+          documentPreviewUrl: null,
+          photoPreviewUrl: null,
+        };
+      }
+
+      return {
+        userId: d.userId,
+        stage: d.stage,
+        assignedToMe: true,
+        fullName: d.user.profile?.fullName || 'Applicant',
+        displayCardName: d.displayCardName,
+        dateOfBirth: d.user.profile?.dateOfBirth?.toISOString().split('T')[0] || null,
+        city: d.user.profile?.city || null,
+        state: d.user.profile?.state || null,
+        guardianRequired: d.guardianRequired,
+        selectedDocCategory: d.selectedDocCategory,
+        docPurposeNote: d.docPurposeNote,
+        docNumberMasked: d.docNumberMasked,
+        duplicateEscalated: d.duplicateEscalated,
+        photoCaptureSource: d.photoCaptureSource,
+        livenessVerified: false,
+        consentIdentityVerif: d.consentIdentityVerif,
+        consentPhoto: d.consentPhoto,
+        submittedAt: d.submittedAt?.toISOString() || null,
+        documentPreviewUrl: buildSignedUrl(d.documentObjectKey),
+        photoPreviewUrl: buildSignedUrl(d.photoObjectKey),
+      };
+    });
   }
 
   const fixture = readLocalFixture();
   return Object.values(fixture.drafts)
-    .filter((d) => ['SUBMITTED', 'UNDER_REVIEW', 'GUARDIAN_REQUIRED'].includes(d.stage))
-    .map((d) => ({
-      userId: d.userId,
-      stage: d.stage,
-      fullName: d.fullName || 'Applicant',
-      displayCardName: d.displayCardName,
-      dateOfBirth: d.dateOfBirth,
-      city: d.city,
-      state: d.state,
-      guardianRequired: d.guardianRequired,
-      selectedDocCategory: d.selectedDocCategory,
-      docPurposeNote: d.docPurposeNote,
-      docNumberMasked: d.docNumberMasked,
-      duplicateEscalated: d.duplicateEscalated,
-      photoCaptureSource: d.photoCaptureSource,
-      livenessVerified: false,
-      consentIdentityVerif: d.consentIdentityVerif,
-      consentPhoto: d.consentPhoto,
-      submittedAt: d.submittedAt,
-      documentPreviewUrl: buildSignedUrl(d.documentObjectKey),
-      photoPreviewUrl: buildSignedUrl(d.photoObjectKey),
-    }));
+    .filter(
+      (d) =>
+        ['SUBMITTED', 'UNDER_REVIEW', 'GUARDIAN_REQUIRED'].includes(d.stage) &&
+        (!d.assignedReviewerId || d.assignedReviewerId === reviewerUserId)
+    )
+    .map((d) => {
+      const assignedToMe = d.assignedReviewerId === reviewerUserId;
+      if (!assignedToMe) {
+        return {
+          userId: d.userId,
+          stage: d.stage,
+          assignedToMe: false,
+          selectedDocCategory: d.selectedDocCategory,
+          docNumberMasked: d.docNumberMasked ? `****${d.docNumberMasked.slice(-4)}` : null,
+          duplicateEscalated: d.duplicateEscalated,
+          guardianRequired: d.guardianRequired,
+          submittedAt: d.submittedAt,
+          fullName: null,
+          displayCardName: null,
+          dateOfBirth: null,
+          city: null,
+          state: null,
+          docPurposeNote: null,
+          photoCaptureSource: null,
+          livenessVerified: false,
+          consentIdentityVerif: d.consentIdentityVerif,
+          consentPhoto: d.consentPhoto,
+          documentPreviewUrl: null,
+          photoPreviewUrl: null,
+        };
+      }
+      return {
+        userId: d.userId,
+        stage: d.stage,
+        assignedToMe: true,
+        fullName: d.fullName || 'Applicant',
+        displayCardName: d.displayCardName,
+        dateOfBirth: d.dateOfBirth,
+        city: d.city,
+        state: d.state,
+        guardianRequired: d.guardianRequired,
+        selectedDocCategory: d.selectedDocCategory,
+        docPurposeNote: d.docPurposeNote,
+        docNumberMasked: d.docNumberMasked,
+        duplicateEscalated: d.duplicateEscalated,
+        photoCaptureSource: d.photoCaptureSource,
+        livenessVerified: false,
+        consentIdentityVerif: d.consentIdentityVerif,
+        consentPhoto: d.consentPhoto,
+        submittedAt: d.submittedAt,
+        documentPreviewUrl: buildSignedUrl(d.documentObjectKey),
+        photoPreviewUrl: buildSignedUrl(d.photoObjectKey),
+      };
+    });
 }
 
 export async function reviewKycApplication(params: {
   reviewerUserId: string;
   applicantUserId: string;
-  decision: 'START_REVIEW' | 'RESUBMISSION_REQUIRED' | 'REJECT' | 'APPROVE';
+  decision: 'CLAIM' | 'START_REVIEW' | 'RESUBMISSION_REQUIRED' | 'REJECT' | 'APPROVE';
   reason?: string;
-}) {
+}): Promise<{
+  stage: string;
+  assignedReviewerId?: string;
+  clientId?: string;
+  cardNumber?: string;
+  activationCode?: string;
+}> {
   if (params.reviewerUserId === params.applicantUserId) {
     throw new PersistentDatabaseError(
-      'CONFLICT OF INTEREST: Reviewers cannot review or approve their own KYC application.',
+      'CONFLICT OF INTEREST: Reviewers cannot claim, review, or approve their own KYC application.',
       403,
       'SELF_APPROVAL_FORBIDDEN'
     );
   }
 
+  const normalizedDecision = params.decision === 'START_REVIEW' ? 'CLAIM' : params.decision;
   const reason = (params.reason || '').trim();
 
+  if (normalizedDecision === 'CLAIM') {
+    if (isPersistentDbMode()) {
+      return prisma.$transaction(async (tx) => {
+        const draft = await tx.kycEnrollmentDraft.findUnique({ where: { userId: params.applicantUserId } });
+        if (!draft) throw new PersistentDatabaseError('KYC application not found.', 404, 'KYC_NOT_FOUND');
+        if (draft.assignedReviewerId && draft.assignedReviewerId !== params.reviewerUserId) {
+          throw new PersistentDatabaseError(
+            'FORBIDDEN: Case is already assigned to another reviewer.',
+            403,
+            'CASE_ASSIGNED_TO_ANOTHER_REVIEWER'
+          );
+        }
+        const claimed = await tx.kycEnrollmentDraft.updateMany({
+          where: {
+            userId: params.applicantUserId,
+            assignedReviewerId: null,
+            stage: { in: ['SUBMITTED', 'GUARDIAN_REQUIRED'] },
+          },
+          data: {
+            assignedReviewerId: params.reviewerUserId,
+            stage: draft.stage === 'GUARDIAN_REQUIRED' ? 'GUARDIAN_REQUIRED' : 'UNDER_REVIEW',
+          },
+        });
+        if (claimed.count !== 1) {
+          throw new PersistentDatabaseError('Case was already claimed concurrently.', 409, 'CASE_ALREADY_CLAIMED');
+        }
+        await tx.auditLog.create({
+          data: {
+            actorId: params.reviewerUserId,
+            action: 'KYC_CASE_CLAIMED',
+            entityType: 'KycEnrollmentDraft',
+            entityId: params.applicantUserId,
+            metadata: {},
+          },
+        });
+        return { stage: draft.stage === 'GUARDIAN_REQUIRED' ? 'GUARDIAN_REQUIRED' : 'UNDER_REVIEW', assignedReviewerId: params.reviewerUserId };
+      });
+    }
+
+    const fixture = readLocalFixture();
+    const draft = fixture.drafts[params.applicantUserId];
+    if (!draft) throw new PersistentDatabaseError('KYC application not found.', 404, 'KYC_NOT_FOUND');
+    if (draft.assignedReviewerId && draft.assignedReviewerId !== params.reviewerUserId) {
+      throw new PersistentDatabaseError(
+        'FORBIDDEN: Case is already assigned to another reviewer.',
+        403,
+        'CASE_ASSIGNED_TO_ANOTHER_REVIEWER'
+      );
+    }
+    if (!['SUBMITTED', 'GUARDIAN_REQUIRED'].includes(draft.stage)) {
+      throw new PersistentDatabaseError('Case cannot be claimed in its current stage.', 409, 'CASE_ALREADY_CLAIMED');
+    }
+    draft.assignedReviewerId = params.reviewerUserId;
+    if (draft.stage === 'SUBMITTED') draft.stage = 'UNDER_REVIEW';
+    draft.updatedAt = new Date().toISOString();
+    writeLocalFixture(fixture);
+    return { stage: draft.stage, assignedReviewerId: params.reviewerUserId };
+  }
+
   const targetStage: KycStageValue =
-    params.decision === 'START_REVIEW'
-      ? 'UNDER_REVIEW'
-      : params.decision === 'RESUBMISSION_REQUIRED'
-        ? 'RESUBMISSION_REQUIRED'
-        : params.decision === 'REJECT'
-          ? 'REJECTED'
-          : 'APPROVED';
+    normalizedDecision === 'RESUBMISSION_REQUIRED'
+      ? 'RESUBMISSION_REQUIRED'
+      : normalizedDecision === 'REJECT'
+        ? 'REJECTED'
+        : 'APPROVED';
 
   if ((targetStage === 'REJECTED' || targetStage === 'RESUBMISSION_REQUIRED') && !reason) {
     throw new PersistentDatabaseError('A documented reason is required for rejection or resubmission.', 400, 'REASON_REQUIRED');
   }
 
+  if (targetStage === 'APPROVED' && process.env.VERCEL_ENV === 'production') {
+    throw new PersistentDatabaseError(
+      'KYC approvals are disabled in production until real private storage and malware scanner verdicts are active.',
+      503,
+      'PROD_APPROVAL_BLOCKED_NO_SCANNER'
+    );
+  }
+
   if (isPersistentDbMode()) {
     return prisma.$transaction(async (tx) => {
-      const draft = await tx.kycEnrollmentDraft.findUnique({ where: { userId: params.applicantUserId } });
+      const draft = await tx.kycEnrollmentDraft.findUnique({
+        where: { userId: params.applicantUserId },
+        include: { user: true },
+      });
       if (!draft) throw new PersistentDatabaseError('KYC application not found.', 404, 'KYC_NOT_FOUND');
+
+      if (!draft.assignedReviewerId) {
+        throw new PersistentDatabaseError('Case must be claimed before making a review decision.', 409, 'CASE_UNASSIGNED');
+      }
+      if (draft.assignedReviewerId !== params.reviewerUserId) {
+        throw new PersistentDatabaseError(
+          'FORBIDDEN: Only the assigned reviewer can decide this case.',
+          403,
+          'CASE_ASSIGNED_TO_ANOTHER_REVIEWER'
+        );
+      }
 
       assertValidKycTransition(draft.stage as KycStageValue, targetStage);
 
       if (targetStage === 'APPROVED') {
+        if (!draft.user.phoneVerifiedAt) {
+          throw new PersistentDatabaseError('Applicant mobile number is not verified.', 409, 'MOBILE_NOT_VERIFIED');
+        }
         if (draft.guardianRequired) {
           throw new PersistentDatabaseError('Cannot approve minor application without verifiable guardian consent.', 409, 'GUARDIAN_REQUIRED');
         }
+        if (!draft.consentIdentityVerif || !draft.consentPhoto) {
+          throw new PersistentDatabaseError('Required consents missing.', 400, 'MISSING_REQUIRED_CONSENT');
+        }
+        if (!draft.documentObjectKey || !draft.photoObjectKey) {
+          throw new PersistentDatabaseError('Required document and portrait evidence missing.', 400, 'EVIDENCE_MISSING');
+        }
+
+        const [docMeta, photoMeta] = await Promise.all([
+          tx.encryptedObjectMeta.findUnique({ where: { objectKey: draft.documentObjectKey } }),
+          tx.encryptedObjectMeta.findUnique({ where: { objectKey: draft.photoObjectKey } }),
+        ]);
+        const unscannedOk = isUnscannedFixtureApprovalAllowed();
+        if (
+          !docMeta ||
+          !photoMeta ||
+          ((docMeta.scanStatus !== 'CLEAN' || photoMeta.scanStatus !== 'CLEAN') && !unscannedOk)
+        ) {
+          throw new PersistentDatabaseError(
+            'Quarantined or unscanned evidence cannot be approved without verified malware scan clearance.',
+            409,
+            'EVIDENCE_NOT_SCANNED'
+          );
+        }
+
         if (draft.duplicateEscalated && reason.length < 5) {
           throw new PersistentDatabaseError(
             'Duplicate suspicion flagged: enter a deliberate human override note before approving.',
@@ -991,18 +1268,19 @@ export async function reviewKycApplication(params: {
             'DUPLICATE_NOTE_REQUIRED'
           );
         }
-        if (!draft.consentIdentityVerif || !draft.consentPhoto) {
-          throw new PersistentDatabaseError('Required consents missing.', 400, 'MISSING_REQUIRED_CONSENT');
-        }
       }
 
       const claimed = await tx.kycEnrollmentDraft.updateMany({
-        where: { userId: params.applicantUserId, stage: draft.stage },
+        where: {
+          userId: params.applicantUserId,
+          stage: draft.stage,
+          assignedReviewerId: params.reviewerUserId,
+        },
         data: {
           stage: targetStage as KycStage,
-          assignedReviewerId: params.reviewerUserId,
           reviewedById: params.reviewerUserId,
           reviewedAt: new Date(),
+          assignedReviewerId: targetStage === 'RESUBMISSION_REQUIRED' ? null : params.reviewerUserId,
           resubmissionNote: targetStage === 'RESUBMISSION_REQUIRED' ? reason : null,
           rejectionReason: targetStage === 'REJECTED' ? reason : null,
         },
@@ -1063,11 +1341,7 @@ export async function reviewKycApplication(params: {
           action: `KYC_${targetStage}`,
           entityType: 'KycEnrollmentDraft',
           entityId: params.applicantUserId,
-          metadata: {
-            reason: reason || undefined,
-            clientId: issuedClientId,
-            duplicateEscalated: draft.duplicateEscalated,
-          },
+          metadata: { reason: reason || undefined, clientId: issuedClientId, duplicateEscalated: draft.duplicateEscalated },
         },
       });
 
@@ -1079,23 +1353,39 @@ export async function reviewKycApplication(params: {
   const fixture = readLocalFixture();
   const draft = fixture.drafts[params.applicantUserId];
   if (!draft) throw new PersistentDatabaseError('KYC application not found.', 404, 'KYC_NOT_FOUND');
+  if (!draft.assignedReviewerId) {
+    throw new PersistentDatabaseError('Case must be claimed before making a review decision.', 409, 'CASE_UNASSIGNED');
+  }
+  if (draft.assignedReviewerId !== params.reviewerUserId) {
+    throw new PersistentDatabaseError(
+      'FORBIDDEN: Only the assigned reviewer can decide this case.',
+      403,
+      'CASE_ASSIGNED_TO_ANOTHER_REVIEWER'
+    );
+  }
 
   assertValidKycTransition(draft.stage, targetStage);
   if (targetStage === 'APPROVED') {
-    if (draft.guardianRequired) {
-      throw new PersistentDatabaseError('Cannot approve minor application without verifiable guardian consent.', 409, 'GUARDIAN_REQUIRED');
+    if (draft.guardianRequired) throw new PersistentDatabaseError('Cannot approve minor application without verifiable guardian consent.', 409, 'GUARDIAN_REQUIRED');
+    if (!draft.documentObjectKey || !draft.photoObjectKey) throw new PersistentDatabaseError('Required evidence missing.', 400, 'EVIDENCE_MISSING');
+    const docMeta = fixture.objects[draft.documentObjectKey];
+    const photoMeta = fixture.objects[draft.photoObjectKey];
+    const unscannedOk = isUnscannedFixtureApprovalAllowed();
+    if (!docMeta || !photoMeta || ((docMeta.scanStatus !== 'CLEAN' || photoMeta.scanStatus !== 'CLEAN') && !unscannedOk)) {
+      throw new PersistentDatabaseError(
+        'Quarantined or unscanned evidence cannot be approved without verified malware scan clearance.',
+        409,
+        'EVIDENCE_NOT_SCANNED'
+      );
     }
     if (draft.duplicateEscalated && reason.length < 5) {
-      throw new PersistentDatabaseError(
-        'Duplicate suspicion flagged: enter a deliberate human override note before approving.',
-        409,
-        'DUPLICATE_NOTE_REQUIRED'
-      );
+      throw new PersistentDatabaseError('Duplicate suspicion flagged: enter a deliberate human override note.', 409, 'DUPLICATE_NOTE_REQUIRED');
     }
   }
 
   draft.stage = targetStage;
   draft.reviewedAt = new Date().toISOString();
+  if (targetStage === 'RESUBMISSION_REQUIRED') draft.assignedReviewerId = null;
   draft.resubmissionNote = targetStage === 'RESUBMISSION_REQUIRED' ? reason : null;
   draft.rejectionReason = targetStage === 'REJECTED' ? reason : null;
   draft.updatedAt = new Date().toISOString();

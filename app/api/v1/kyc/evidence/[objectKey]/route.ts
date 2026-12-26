@@ -11,38 +11,34 @@ export async function GET(
   context: { params: { objectKey: string } }
 ) {
   try {
+    const auth = await getCurrentUser();
+    if (!auth) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required to access private evidence.' },
+        { status: 401 }
+      );
+    }
+
     const objectKey = context.params?.objectKey || '';
     const sig = request.nextUrl.searchParams.get('sig') || '';
-
-    let actorUserId: string | null = null;
-    let isReviewer = false;
+    const isReviewer = isOfficerRole(auth.user.role);
 
     if (sig) {
-      const verified = verifySignedEvidenceToken(sig, objectKey);
-      if (!verified) {
+      // Token is strictly bound to current user + current session; role AND assignment
+      // are ALSO re-verified inside retrieveAuthorizedEvidence on every request.
+      const sessionId = auth.session?.id || auth.user.id;
+      const verified = verifySignedEvidenceToken(sig, objectKey, sessionId);
+      if (!verified || verified.actorUserId !== auth.user.id) {
         return NextResponse.json(
-          { success: false, error: 'Signed evidence link is invalid or expired.' },
+          { success: false, error: 'Signed evidence link is invalid, expired, or bound to another session.' },
           { status: 403 }
         );
       }
-      actorUserId = verified.actorUserId;
-      // Short-lived signed URLs are minted exclusively for authorized reviewers
-      isReviewer = true;
-    } else {
-      const auth = await getCurrentUser();
-      if (!auth) {
-        return NextResponse.json(
-          { success: false, error: 'Authentication required to access private evidence.' },
-          { status: 401 }
-        );
-      }
-      actorUserId = auth.user.id;
-      isReviewer = isOfficerRole(auth.user.role);
     }
 
     const { buffer, mimeType } = await retrieveAuthorizedEvidence({
       objectKey,
-      actorUserId,
+      actorUserId: auth.user.id,
       isReviewer,
     });
 

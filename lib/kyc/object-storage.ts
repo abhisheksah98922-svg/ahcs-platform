@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
-import { isStagingMode } from '@/lib/staging';
+import { isStagingMode, isStagingTestOtpAllowed } from '@/lib/staging';
 
 export type ObjectPurpose = 'IDENTITY_DOC' | 'PORTRAIT_PHOTO';
 
@@ -46,10 +46,9 @@ function getEncryptionKeyBuffer(): Buffer {
     }
   }
 
-  // Fail closed in persistent DB mode or production — NO hardcoded encryption key!
   if (isPersistentDbMode() || isProd) {
     throw new PersistentDatabaseError(
-      'Private encrypted storage key is not configured (set KYC_STORAGE_ENCRYPTION_KEY, PEPPER_SECRET, or SESSION_SECRET).',
+      'Private encrypted storage key is not configured.',
       503,
       'STORAGE_KEY_MISSING'
     );
@@ -58,18 +57,9 @@ function getEncryptionKeyBuffer(): Buffer {
   return crypto.createHash('sha256').update('ahcs-local-isolated-fixture-only-key').digest();
 }
 
-/**
- * Verifies real binary magic bytes (file signature), never trusting client MIME header alone.
- */
 export function detectMagicMimeType(buffer: Buffer): 'image/jpeg' | 'image/png' | 'application/pdf' | null {
   if (buffer.length < 8) return null;
-
-  // JPEG: FF D8 FF
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return 'image/jpeg';
-  }
-
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
   if (
     buffer[0] === 0x89 &&
     buffer[1] === 0x50 &&
@@ -82,8 +72,6 @@ export function detectMagicMimeType(buffer: Buffer): 'image/jpeg' | 'image/png' 
   ) {
     return 'image/png';
   }
-
-  // PDF: %PDF-
   if (
     buffer[0] === 0x25 &&
     buffer[1] === 0x50 &&
@@ -93,7 +81,6 @@ export function detectMagicMimeType(buffer: Buffer): 'image/jpeg' | 'image/png' 
   ) {
     return 'application/pdf';
   }
-
   return null;
 }
 
@@ -137,7 +124,6 @@ export function validateUploadBuffer(params: {
     );
   }
 
-  // Reject blatantly mismatched spoofed declared MIME types (e.g. PDF claiming image/jpeg)
   if (declaredMime && declaredMime.trim()) {
     const norm = declaredMime.trim().toLowerCase();
     const mapped = norm === 'image/jpg' ? 'image/jpeg' : norm;
@@ -154,34 +140,84 @@ export function validateUploadBuffer(params: {
   return { mimeType: actualMime, sizeBytes: buffer.length, sha256Hex };
 }
 
-function getFixtureStoreDir(): string {
-  // Strictly OUTSIDE `public/` webroot and repo root!
+/**
+ * Validates fixture directory is strictly OUTSIDE repo root and `public/` webroot.
+ */
+export function getSafeFixtureStoreDir(): string {
+  const repoRoot = path.resolve(process.cwd());
+  const publicDir = path.resolve(repoRoot, 'public');
   const configured = process.env.AHCS_KYC_FIXTURE_DIR?.trim();
-  if (configured) return configured;
-  return path.join(os.tmpdir(), 'ahcs-kyc-encrypted-fixture');
-}
+  const target = path.resolve(configured || path.join(os.tmpdir(), 'ahcs-kyc-encrypted-fixture'));
 
-function assertUploadAllowedInEnvironment(): 'LOCAL_FIXTURE' | 'UNCONFIGURED_PROD' {
-  const isProd = process.env.VERCEL_ENV === 'production';
-  const hasScanner = Boolean(process.env.MALWARE_SCANNER_URL?.trim());
-  const hasS3 = Boolean(
-    process.env.S3_BUCKET?.trim() &&
-      process.env.S3_ACCESS_KEY?.trim() &&
-      process.env.S3_SECRET_KEY?.trim()
-  );
-
-  // In production, fail closed if private bucket, malware scanner, or encryption key is absent!
-  if (isProd && (!hasS3 || !hasScanner)) {
+  const isInsideRepo = target === repoRoot || target.startsWith(repoRoot + path.sep);
+  const isInsidePublic = target === publicDir || target.startsWith(publicDir + path.sep);
+  if (isInsideRepo || isInsidePublic) {
     throw new PersistentDatabaseError(
-      'Private encrypted KYC uploads are unavailable until private object storage, encryption keys, and malware scanning are configured.',
+      'Unsafe fixture directory rejected: storage directory must be outside repository and public webroot.',
       503,
-      'STORAGE_OR_SCANNER_UNAVAILABLE'
+      'UNSAFE_FIXTURE_PATH'
     );
   }
 
-  // Ensure key exists before writing (throws 503 if missing in persistent mode)
+  return target;
+}
+
+/**
+ * Strictly refuses ALL production uploads/evidence/storage — even if S3 or scanner
+ * env vars are populated — because real S3 SDK + malware scanner integrations are
+ * NOT yet implemented in this codebase. Never fakes `CLEAN` status.
+ *
+ * Local isolated encrypted fixture mode is allowed ONLY when:
+ *  - `VERCEL_ENV !== 'production'`
+ *  - explicit opt-in (`AHCS_KYC_FIXTURE_ENABLED === 'true'` OR `NODE_ENV === 'test'`)
+ *  - safe directory outside repo/`public/`
+ *  - when running on Vercel Preview, caller identifier MUST be on synthetic allowlist
+ */
+export function assertUploadAllowedInEnvironment(accountIdentifier?: string | null): 'LOCAL_FIXTURE' {
+  // 1. UNCONDITIONAL PRODUCTION BLOCK — no fake S3 or fake malware scan!
+  if (process.env.VERCEL_ENV === 'production') {
+    throw new PersistentDatabaseError(
+      'Private encrypted KYC uploads are disabled in production until real private object storage and malware scanner integrations are implemented and verified.',
+      503,
+      'PRIVATE_STORAGE_NOT_IMPLEMENTED'
+    );
+  }
+
+  // 2. Require explicit synthetic fixture opt-in (never reachable silently in public Preview)
+  const fixtureOptIn =
+    process.env.AHCS_KYC_FIXTURE_ENABLED === 'true' ||
+    process.env.NODE_ENV === 'test';
+  if (!fixtureOptIn) {
+    throw new PersistentDatabaseError(
+      'KYC evidence uploads require explicit synthetic fixture mode (AHCS_KYC_FIXTURE_ENABLED=true) in isolated staging/CI.',
+      503,
+      'FIXTURE_MODE_DISABLED'
+    );
+  }
+
+  // 3. On Vercel Preview, restrict strictly to allowlisted synthetic accounts
+  if (process.env.VERCEL_ENV === 'preview') {
+    if (!accountIdentifier || !isStagingTestOtpAllowed(accountIdentifier)) {
+      throw new PersistentDatabaseError(
+        'Synthetic KYC fixture uploads are restricted to allowlisted synthetic test accounts only.',
+        403,
+        'NON_ALLOWLISTED_ACCOUNT'
+      );
+    }
+  }
+
+  // 4. Validate safe directory outside repo/public and strong key when persistent
+  getSafeFixtureStoreDir();
   getEncryptionKeyBuffer();
   return 'LOCAL_FIXTURE';
+}
+
+export function isUnscannedFixtureApprovalAllowed(): boolean {
+  if (process.env.VERCEL_ENV === 'production') return false;
+  return (
+    process.env.AHCS_ALLOW_UNSCANNED_FIXTURE_APPROVAL === 'true' ||
+    process.env.NODE_ENV === 'test'
+  );
 }
 
 export interface StoredEncryptedObject {
@@ -192,7 +228,8 @@ export interface StoredEncryptedObject {
   ivB64: string;
   authTagB64: string;
   encryptionScheme: 'AES-256-GCM';
-  scanStatus: 'PENDING_SCANNER_UNCONFIGURED' | 'CLEAN';
+  /** ALWAYS unscanned/quarantined until a real scanner verdict integration exists! */
+  scanStatus: 'PENDING_SCANNER_UNCONFIGURED';
   storageAdapter: 'local_isolated_encrypted_fixture';
 }
 
@@ -205,8 +242,9 @@ export function putEncryptedObject(params: {
   buffer: Buffer;
   declaredMime?: string;
   purpose: ObjectPurpose;
+  accountIdentifier?: string | null;
 }): StoredEncryptedObject {
-  assertUploadAllowedInEnvironment();
+  assertUploadAllowedInEnvironment(params.accountIdentifier);
   const validated = validateUploadBuffer(params);
   const key = getEncryptionKeyBuffer();
   const iv = crypto.randomBytes(12);
@@ -215,10 +253,9 @@ export function putEncryptedObject(params: {
   const authTag = cipher.getAuthTag();
 
   const objectKey = generateOpaqueObjectKey(params.purpose);
-  const dir = getFixtureStoreDir();
+  const dir = getSafeFixtureStoreDir();
   fs.mkdirSync(dir, { recursive: true });
-  const filePath = path.join(dir, `${objectKey}.enc`);
-  fs.writeFileSync(filePath, ciphertext);
+  fs.writeFileSync(path.join(dir, `${objectKey}.enc`), ciphertext);
 
   return {
     objectKey,
@@ -228,7 +265,8 @@ export function putEncryptedObject(params: {
     ivB64: iv.toString('base64url'),
     authTagB64: authTag.toString('base64url'),
     encryptionScheme: 'AES-256-GCM',
-    scanStatus: process.env.MALWARE_SCANNER_URL?.trim() ? 'CLEAN' : 'PENDING_SCANNER_UNCONFIGURED',
+    // NEVER stamp CLEAN based on env var existence alone!
+    scanStatus: 'PENDING_SCANNER_UNCONFIGURED',
     storageAdapter: 'local_isolated_encrypted_fixture',
   };
 }
@@ -238,12 +276,18 @@ export function getDecryptedObject(params: {
   ivB64: string;
   authTagB64: string;
 }): Buffer {
-  // Strictly sanitize opaque key to prevent path traversal
+  if (process.env.VERCEL_ENV === 'production') {
+    throw new PersistentDatabaseError(
+      'Private KYC evidence retrieval is disabled in production until real storage integration exists.',
+      503,
+      'PRIVATE_STORAGE_NOT_IMPLEMENTED'
+    );
+  }
   if (!/^kyc_(doc|pht)_[a-f0-9]{32}$/.test(params.objectKey)) {
     throw new PersistentDatabaseError('Invalid object key.', 400, 'INVALID_OBJECT_KEY');
   }
   const key = getEncryptionKeyBuffer();
-  const filePath = path.join(getFixtureStoreDir(), `${params.objectKey}.enc`);
+  const filePath = path.join(getSafeFixtureStoreDir(), `${params.objectKey}.enc`);
   if (!fs.existsSync(filePath)) {
     throw new PersistentDatabaseError('Encrypted evidence object not found.', 404, 'OBJECT_NOT_FOUND');
   }
@@ -255,44 +299,57 @@ export function getDecryptedObject(params: {
 
 export function deleteEncryptedObject(objectKey: string): void {
   if (!/^kyc_(doc|pht)_[a-f0-9]{32}$/.test(objectKey)) return;
-  const filePath = path.join(getFixtureStoreDir(), `${objectKey}.enc`);
-  if (fs.existsSync(filePath)) {
-    fs.unlinkSync(filePath);
+  try {
+    const filePath = path.join(getSafeFixtureStoreDir(), `${objectKey}.enc`);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {
+    // Non-fatal cleanup
   }
 }
 
 /**
- * Short-lived HMAC-signed retrieval token bound to (objectKey, actorUserId, exp).
- * Default TTL: 120 seconds.
+ * Short-lived HMAC-signed retrieval token bound to (objectKey, actorUserId, sessionId, exp).
+ * Default TTL: 120 seconds. Server ALWAYS re-checks live role AND assignment on retrieval!
  */
 export function createSignedEvidenceToken(
   objectKey: string,
   actorUserId: string,
+  sessionId: string,
   ttlSeconds = 120
 ): string {
   const key = getEncryptionKeyBuffer();
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
-  const payload = `${objectKey}.${actorUserId}.${exp}`;
+  const sessHash = crypto.createHash('sha256').update(sessionId).digest('base64url').slice(0, 16);
+  const payload = `${objectKey}.${actorUserId}.${sessHash}.${exp}`;
   const sig = crypto.createHmac('sha256', key).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
 export function verifySignedEvidenceToken(
   token: string,
-  expectedObjectKey: string
+  expectedObjectKey: string,
+  expectedSessionId: string
 ): { actorUserId: string } | null {
   try {
     const parts = token.split('.');
-    if (parts.length !== 4) return null;
-    const [objectKey, actorUserId, expStr, sig] = parts;
+    if (parts.length !== 5) return null;
+    const [objectKey, actorUserId, sessHash, expStr, sig] = parts;
     if (objectKey !== expectedObjectKey) return null;
+
+    const expectedSessHash = crypto
+      .createHash('sha256')
+      .update(expectedSessionId)
+      .digest('base64url')
+      .slice(0, 16);
+    if (sessHash !== expectedSessHash) return null;
+
     const exp = Number(expStr);
     if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return null;
 
     const key = getEncryptionKeyBuffer();
     const expectedSig = crypto
       .createHmac('sha256', key)
-      .update(`${objectKey}.${actorUserId}.${expStr}`)
+      .update(`${objectKey}.${actorUserId}.${sessHash}.${expStr}`)
       .digest('base64url');
 
     const a = Buffer.from(sig);

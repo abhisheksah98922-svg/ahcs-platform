@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     const { applicantUserId, decision, reason } = body;
     if (
       !applicantUserId ||
-      !['START_REVIEW', 'RESUBMISSION_REQUIRED', 'REJECT', 'APPROVE'].includes(decision)
+      !['CLAIM', 'START_REVIEW', 'RESUBMISSION_REQUIRED', 'REJECT', 'APPROVE'].includes(decision)
     ) {
       return NextResponse.json(
         { success: false, error: 'Invalid reviewer payload.' },

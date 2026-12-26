@@ -311,6 +311,23 @@ export default function KycEnrollmentPage() {
     setNotice('');
     setBusy(true);
     try {
+      const res = await fetch('/api/v1/kyc/draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          step: 'CONSENT',
+          consentIdentityVerif: consentIdentity,
+          consentPhoto,
+          consentOptionalComms: consentComms,
+          language: lang,
+        }),
+      });
+      const consentData = await res.json();
+      if (!res.ok) {
+        setError(consentData.error || 'Could not record consent.');
+        return;
+      }
+      setDraft(consentData.draft);
       const metaRes = await fetch('/api/v1/kyc/draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -354,9 +371,36 @@ export default function KycEnrollmentPage() {
 
   const [selectedDocFile, setSelectedDocFile] = useState<File | null>(null);
 
-  // Step 4 camera handlers
+  const savePortraitConsentFirst = async (): Promise<boolean> => {
+    const res = await fetch('/api/v1/kyc/draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        step: 'CONSENT',
+        consentIdentityVerif: consentIdentity,
+        consentPhoto,
+        consentOptionalComms: consentComms,
+        language: lang,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || 'Could not record portrait consent.');
+      return false;
+    }
+    setDraft(data.draft);
+    return true;
+  };
+
+  // Step 4 camera handlers (requires affirmative portrait consent FIRST)
   const startCamera = async () => {
     setCameraError('');
+    if (!consentPhoto) {
+      setCameraError('Please check the affirmative portrait photograph consent box before opening the camera.');
+      return;
+    }
+    const ok = await savePortraitConsentFirst();
+    if (!ok) return;
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraError('Camera API unavailable on this browser. Please use the accessible file upload below.');
@@ -857,9 +901,21 @@ export default function KycEnrollmentPage() {
                 >
                   <ArrowLeft className="w-4 h-4" /> Back
                 </button>
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#E6F7F2]/60 border border-[#BEE9DC] text-[11px] text-[#0B2342] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={consentIdentity}
+                    onChange={(e) => setConsentIdentity(e.target.checked)}
+                    className="mt-0.5 accent-[#00B38F]"
+                  />
+                  <span>
+                    <strong>Consent Required Before Upload:</strong> {notices?.identityVerification?.[lang]}
+                  </span>
+                </label>
+
                 <button
                   type="button"
-                  disabled={busy || (!docNumber.trim() && !draft?.docNumberMasked) || (!selectedDocFile && !draft?.hasDocumentUpload)}
+                  disabled={busy || !consentIdentity || (!docNumber.trim() && !draft?.docNumberMasked) || (!selectedDocFile && !draft?.hasDocumentUpload)}
                   onClick={() => handleSaveDocMetaAndUpload(selectedDocFile)}
                   className="px-6 py-2.5 rounded-xl bg-[#0B2342] hover:bg-[#14355E] disabled:opacity-40 text-white text-xs font-bold inline-flex items-center gap-2"
                 >
@@ -907,12 +963,25 @@ export default function KycEnrollmentPage() {
                   </div>
                   <canvas ref={canvasRef} className="hidden" />
 
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#E6F7F2]/60 border border-[#BEE9DC] text-[11px] text-[#0B2342] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={consentPhoto}
+                      onChange={(e) => setConsentPhoto(e.target.checked)}
+                      className="mt-0.5 accent-[#00B38F]"
+                    />
+                    <span>
+                      <strong>Consent Required Before Camera/Upload:</strong> {notices?.portraitCapture?.[lang]}
+                    </span>
+                  </label>
+
                   <div className="flex flex-wrap gap-2">
                     {!cameraActive ? (
                       <button
                         type="button"
+                        disabled={!consentPhoto}
                         onClick={startCamera}
-                        className="px-4 py-2 rounded-xl bg-[#0B2342] text-white text-xs font-bold"
+                        className="px-4 py-2 rounded-xl bg-[#0B2342] disabled:opacity-40 text-white text-xs font-bold"
                       >
                         {capturedPreviewUrl ? 'Retake with Camera' : 'Open Front Camera'}
                       </button>

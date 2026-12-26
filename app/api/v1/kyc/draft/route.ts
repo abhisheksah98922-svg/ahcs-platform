@@ -8,6 +8,7 @@ import {
 } from '@/lib/kyc/policy';
 import {
   getKycDraftForUser,
+  recordKycConsentStep,
   saveKycDocumentMetaStep,
   saveKycProfileStep,
 } from '@/lib/kyc/service';
@@ -72,6 +73,18 @@ export async function POST(request: Request) {
         state: body.state,
         pinCode: body.pinCode,
         optionalEmail: body.optionalEmail,
+      });
+      return NextResponse.json({ success: true, draft });
+    }
+
+    if (step === 'CONSENT') {
+      const draft = await recordKycConsentStep(auth.user.id, {
+        consentIdentityVerif: body.consentIdentityVerif === true,
+        consentPhoto: body.consentPhoto === true,
+        consentOptionalComms: body.consentOptionalComms === true,
+        language: body.language === 'hi' ? 'hi' : 'en',
+        ipAddress: request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null,
+        userAgent: request.headers.get('user-agent') || null,
       });
       return NextResponse.json({ success: true, draft });
     }

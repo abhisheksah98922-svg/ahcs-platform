@@ -15,7 +15,8 @@ import {
 type QueueItem = {
   userId: string;
   stage: string;
-  fullName: string;
+  assignedToMe: boolean;
+  fullName: string | null;
   displayCardName: string | null;
   dateOfBirth: string | null;
   city: string | null;
@@ -78,7 +79,7 @@ export default function OfficerKycQueuePage() {
 
   const selected = items.find((i) => i.userId === selectedId) || items[0] || null;
 
-  const act = async (decision: 'START_REVIEW' | 'RESUBMISSION_REQUIRED' | 'REJECT' | 'APPROVE') => {
+  const act = async (decision: 'CLAIM' | 'RESUBMISSION_REQUIRED' | 'REJECT' | 'APPROVE') => {
     if (!selected) return;
     setBusy(true);
     setError('');
@@ -180,9 +181,11 @@ export default function OfficerKycQueuePage() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm truncate">{item.fullName}</span>
+                    <span className="font-bold text-sm truncate">
+                      {item.assignedToMe ? item.fullName : 'Unassigned Application'}
+                    </span>
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#00B38F]/20 text-[#00D2A8]">
-                      {item.stage}
+                      {item.assignedToMe ? 'MINE' : 'OPEN'}
                     </span>
                   </div>
                   <div className="text-[11px] opacity-80 mt-1 font-mono">
@@ -253,38 +256,43 @@ export default function OfficerKycQueuePage() {
                 />
 
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={busy || selected.stage !== 'SUBMITTED'}
-                    onClick={() => act('START_REVIEW')}
-                    className="px-4 py-2 rounded-xl bg-[#F5F8FC] border border-[#DFE7F0] text-xs font-bold text-[#0B2342] disabled:opacity-40"
-                  >
-                    Mark Under Review
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => act('RESUBMISSION_REQUIRED')}
-                    className="px-4 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-950 disabled:opacity-40"
-                  >
-                    Request Resubmission
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => act('REJECT')}
-                    className="px-4 py-2 rounded-xl bg-rose-50 border border-rose-300 text-xs font-bold text-[#DC2626] inline-flex items-center gap-1 disabled:opacity-40"
-                  >
-                    <XCircle className="w-3.5 h-3.5" /> Reject
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || selected.guardianRequired}
-                    onClick={() => act('APPROVE')}
-                    className="px-5 py-2 rounded-xl bg-[#00B38F] hover:bg-[#009E7E] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Approve & Issue Health ID
-                  </button>
+                  {!selected.assignedToMe ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => act('CLAIM')}
+                      className="px-5 py-2.5 rounded-xl bg-[#0B2342] text-white text-xs font-bold disabled:opacity-40"
+                    >
+                      Claim Case for Review
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('RESUBMISSION_REQUIRED')}
+                        className="px-4 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-950 disabled:opacity-40"
+                      >
+                        Request Resubmission
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('REJECT')}
+                        className="px-4 py-2 rounded-xl bg-rose-50 border border-rose-300 text-xs font-bold text-[#DC2626] inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <XCircle className="w-3.5 h-3.5" /> Reject
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || selected.guardianRequired}
+                        onClick={() => act('APPROVE')}
+                        className="px-5 py-2 rounded-xl bg-[#00B38F] hover:bg-[#009E7E] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Approve &amp; Issue Health ID
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}

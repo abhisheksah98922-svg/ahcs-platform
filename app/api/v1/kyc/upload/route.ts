@@ -35,6 +35,7 @@ export async function POST(request: Request) {
 
     const draft = await uploadKycEncryptedFile({
       userId: auth.user.id,
+      accountIdentifier: auth.user.mobileNumber || auth.user.email || null,
       purpose: purposeRaw as ObjectPurpose,
       buffer,
       declaredMime: blob.type || undefined,

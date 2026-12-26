@@ -11,6 +11,21 @@ import { isStagingMode } from '@/lib/staging';
 
 export async function POST(request: Request) {
   try {
+    // Eliminate legacy bypass of reviewer assignment, consent, and scan gates in production
+    if (
+      process.env.VERCEL_ENV === 'production' ||
+      process.env.AHCS_DISABLE_LEGACY_KYC_BYPASS === 'true'
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'LEGACY_KYC_DISABLED',
+          error: 'Legacy officer approval route is disabled in production. Use the assigned Phase 2 KYC reviewer workflow.',
+        },
+        { status: 503 }
+      );
+    }
+
     const auth = await getCurrentUser();
 
     if (!auth || !isOfficerRole(auth.user.role)) {

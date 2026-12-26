@@ -69,7 +69,7 @@ async function main() {
     },
   });
 
-  // Synthetic Verification Officer (+919000000901)
+  // Synthetic Verification Officer A (+919000000901)
   const officer = await prisma.user.upsert({
     where: { phone: '+919000000901' },
     update: { isActive: true, phoneVerifiedAt: new Date() },
@@ -89,6 +89,32 @@ async function main() {
     await prisma.userRole.create({
       data: {
         userId: officer.id,
+        role: 'VERIFICATION_OFFICER',
+        organizationId: org.id,
+      },
+    });
+  }
+
+  // Synthetic Verification Officer B (+919000000902) for reviewer-isolation testing
+  const officerB = await prisma.user.upsert({
+    where: { phone: '+919000000902' },
+    update: { isActive: true, phoneVerifiedAt: new Date() },
+    create: {
+      phone: '+919000000902',
+      email: 'officer2.staging@ahcs.invalid',
+      emailVerifiedAt: new Date(),
+      phoneVerifiedAt: new Date(),
+      isActive: true,
+    },
+  });
+
+  const existingOfficerBRole = await prisma.userRole.findFirst({
+    where: { userId: officerB.id, role: 'VERIFICATION_OFFICER', revokedAt: null },
+  });
+  if (!existingOfficerBRole) {
+    await prisma.userRole.create({
+      data: {
+        userId: officerB.id,
         role: 'VERIFICATION_OFFICER',
         organizationId: org.id,
       },

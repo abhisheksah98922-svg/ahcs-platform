@@ -208,6 +208,9 @@ export function validateIdentityDocumentInput(input: {
 
 export function getKycCapabilityFlags() {
   const isProd = process.env.VERCEL_ENV === 'production';
+  const fixtureEnabled =
+    !isProd &&
+    (process.env.AHCS_KYC_FIXTURE_ENABLED === 'true' || process.env.NODE_ENV === 'test');
   return {
     aadhaarOfflineQrAvailable: false,
     aadhaarOfflineQrNotice:
@@ -217,17 +220,14 @@ export function getKycCapabilityFlags() {
       'Live camera capture is for manual human reviewer comparison only. Certified biometric liveness and automated face-matching are disabled pending an authorized provider and explicit consent.',
     smsGatewayConfigured: Boolean(process.env.FAST2SMS_API_KEY || process.env.TWILIO_ACCOUNT_SID),
     emailGatewayConfigured: Boolean(process.env.SMTP_USER && process.env.SMTP_PASS),
-    malwareScannerConfigured: Boolean(process.env.MALWARE_SCANNER_URL?.trim()),
-    privateBucketConfigured: Boolean(
-      process.env.S3_BUCKET?.trim() &&
-        process.env.S3_ACCESS_KEY?.trim() &&
-        process.env.S3_SECRET_KEY?.trim()
-    ),
-    storageMode: process.env.S3_BUCKET?.trim()
-      ? 's3_private_untested'
-      : isProd
-        ? 'unavailable_fail_closed'
-        : 'local_isolated_encrypted_fixture',
+    // Never claim real scanner or private bucket active until integrations are implemented!
+    malwareScannerConfigured: false,
+    privateBucketConfigured: false,
+    storageMode: isProd
+      ? 'unavailable_fail_closed'
+      : fixtureEnabled
+        ? 'local_isolated_encrypted_fixture'
+        : 'fixture_disabled_fail_closed',
     pilotAgeMinimum: 18,
   };
 }

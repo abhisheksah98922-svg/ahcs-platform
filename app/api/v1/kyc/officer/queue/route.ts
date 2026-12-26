@@ -15,7 +15,8 @@ export async function GET() {
       );
     }
 
-    const queue = await listOfficerKycQueue(auth.user.id);
+    const sessionId = auth.session?.id || auth.user.id;
+    const queue = await listOfficerKycQueue(auth.user.id, sessionId);
     return NextResponse.json({
       success: true,
       count: queue.length,

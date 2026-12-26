@@ -9,6 +9,8 @@ export const DEFAULT_STAGING_TEST_ALLOWLIST: readonly string[] = [
   'applicant.staging@ahcs.invalid',
   '+919000000901',
   'officer.staging@ahcs.invalid',
+  '+919000000902',
+  'officer2.staging@ahcs.invalid',
 ];
 
 function normalizeIdentifier(identifier: string): string {
