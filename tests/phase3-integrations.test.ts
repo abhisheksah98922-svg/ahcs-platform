@@ -10,6 +10,7 @@ import {
   resolveS3Config,
 } from '@/lib/config/capabilities';
 import {
+  evaluateClamavSignatureFreshness,
   isEvidenceScanVerifiedClean,
   parseClamdInstreamResponse,
   scanBufferWithClamav,
@@ -115,11 +116,23 @@ describe('Phase 3 capability gates (default OFF & fail closed)', () => {
     process.env.KYC_S3_ENDPOINT = 'https://s3.ap-south-1.amazonaws.com';
     expect(resolveS3Config()?.region).toBe('ap-south-1');
 
-    // Public scanners must be rejected
+    // Public scanners AND unencrypted public clamd hosts must be rejected!
     process.env.CLAMAV_HOST = 'www.virustotal.com';
     expect(resolveClamavConfig()).toBeNull();
 
+    process.env.CLAMAV_HOST = '203.0.113.10';
+    process.env.CLAMAV_TLS = 'false';
+    delete process.env.CLAMAV_PRIVATE_NETWORK;
+    expect(resolveClamavConfig()).toBeNull();
+
+    // Authenticated TLS host accepted
+    process.env.CLAMAV_TLS = 'true';
+    expect(resolveClamavConfig()?.transportMode).toBe('TLS_AUTHENTICATED');
+
+    // Private internal service host accepted
+    process.env.CLAMAV_TLS = 'false';
     process.env.CLAMAV_HOST = 'clamd.private.svc';
+    expect(resolveClamavConfig()?.transportMode).toBe('PRIVATE_NETWORK');
     expect(resolveClamavConfig()?.port).toBe(3310);
   });
 
@@ -345,7 +358,15 @@ describe('Phase 3 private ClamAV INSTREAM scanner & verdict binding', () => {
     const addr = server.address() as net.AddressInfo;
 
     try {
-      const cfg = { host: '127.0.0.1', port: addr.port, timeoutMs: 2000, useTls: false };
+      const cfg = {
+        host: '127.0.0.1',
+        port: addr.port,
+        timeoutMs: 2000,
+        useTls: false,
+        maxSignatureAgeHours: 72,
+        requireFreshSignatures: false,
+        transportMode: 'PRIVATE_NETWORK' as const,
+      };
 
       const benign = Buffer.from('%PDF-1.4\n%CLEAN-SYNTHETIC\n', 'ascii');
       const benignHash = crypto.createHash('sha256').update(benign).digest('hex');
@@ -414,13 +435,35 @@ describe('Phase 3 private ClamAV INSTREAM scanner & verdict binding', () => {
       const timeoutRes = await scanBufferWithClamav({
         buffer: Buffer.from('abc'),
         evidenceVersion: 1,
-        configOverride: { host: '127.0.0.1', port: hangAddr.port, timeoutMs: 150, useTls: false },
+        configOverride: {
+          host: '127.0.0.1',
+          port: hangAddr.port,
+          timeoutMs: 150,
+          useTls: false,
+          maxSignatureAgeHours: 72,
+          requireFreshSignatures: false,
+          transportMode: 'PRIVATE_NETWORK',
+        },
       });
       expect(timeoutRes.status).toBe('QUARANTINED');
       expect(timeoutRes.verdictDetail).toBe('SCANNER_TIMEOUT');
     } finally {
       hangServer.close();
     }
+  });
+
+  it('enforces ClamAV signature freshness and fails closed on stale/missing timestamps', () => {
+    const now = new Date('2026-12-26T16:00:00Z');
+    const fresh = evaluateClamavSignatureFreshness('ClamAV 1.4.1/27500/Sat Dec 26 08:00:00 2026', 72, now);
+    expect(fresh.fresh).toBe(true);
+
+    const stale = evaluateClamavSignatureFreshness('ClamAV 1.4.1/27400/Sun Dec 20 08:00:00 2026', 72, now);
+    expect(stale.fresh).toBe(false);
+    expect(stale.reason).toBe('SIGNATURE_STALE');
+
+    const unknown = evaluateClamavSignatureFreshness('ClamAV 1.4.1/test-sig', 72, now);
+    expect(unknown.fresh).toBe(false);
+    expect(unknown.reason).toBe('SIGNATURE_DATE_UNKNOWN');
   });
 });
 
@@ -447,8 +490,8 @@ describe('Phase 3 India DLT SMS OTP adapter (fake HTTP transport only)', () => {
     expect(res.code).toBe('SMS_FEATURE_FLAG_OFF');
   });
 
-  it('requires complete DLT parameters for Fast2SMS and validates HTTP + JSON response strictly', async () => {
-    // Missing DLT template ID -> refused
+  it('requires complete official Fast2SMS DLT params (route=dlt and route=dlt_manual) and validates response strictly', async () => {
+    // Missing DLT message ID / manual template -> refused
     const missing = await sendDltTransactionalOtp({
       mobile: '+919000000101',
       code: '654321',
@@ -458,7 +501,7 @@ describe('Phase 3 India DLT SMS OTP adapter (fake HTTP transport only)', () => {
     expect(missing.success).toBe(false);
     expect(missing.code).toBe('DLT_CONFIG_INCOMPLETE');
 
-    // Valid DLT request -> accepted
+    // Official route=dlt request (numeric DLT Manager message ID, no trailing pipe, no misused entity_id)
     let capturedBody: any = null;
     const ok = await sendDltTransactionalOtp({
       mobile: '+919000000101',
@@ -467,20 +510,51 @@ describe('Phase 3 India DLT SMS OTP adapter (fake HTTP transport only)', () => {
       envOverride: {
         FAST2SMS_API_KEY: 'fake-key',
         FAST2SMS_SENDER_ID: 'AHCSIN',
-        FAST2SMS_DLT_TEMPLATE_ID: '170700000000001',
-        FAST2SMS_ENTITY_ID: '170100000000001',
+        FAST2SMS_DLT_MESSAGE_ID: '123456',
       },
       fetchImpl: async (_url, init) => {
         capturedBody = JSON.parse(String(init?.body || '{}'));
-        return new Response(JSON.stringify({ return: true, request_id: 'req_dlt_123' }), { status: 200 });
+        return new Response(
+          JSON.stringify({ return: true, request_id: 'req_dlt_123', message: ['Message sent successfully'] }),
+          { status: 200 }
+        );
       },
     });
     expect(ok.success).toBe(true);
     expect(ok.provider).toBe('FAST2SMS_DLT');
     expect(ok.messageId).toBe('req_dlt_123');
     expect(capturedBody.route).toBe('dlt');
-    expect(capturedBody.entity_id).toBe('170100000000001');
-    expect(capturedBody.message).toBe('170700000000001');
+    expect(capturedBody.sender_id).toBe('AHCSIN');
+    expect(capturedBody.message).toBe('123456');
+    expect(capturedBody.variables_values).toBe('654321');
+    expect(capturedBody.entity_id).toBeUndefined();
+
+    // Official route=dlt_manual request (exact approved template text + template_id + entity_id)
+    let manualBody: any = null;
+    const okManual = await sendDltTransactionalOtp({
+      mobile: '+919000000101',
+      code: '654321',
+      bypassGateForUnitTest: true,
+      envOverride: {
+        FAST2SMS_API_KEY: 'fake-key',
+        FAST2SMS_SENDER_ID: 'AHCSIN',
+        FAST2SMS_DLT_TEMPLATE_ID: '170700000000001',
+        FAST2SMS_ENTITY_ID: '170100000000001',
+        FAST2SMS_DLT_MESSAGE_TEMPLATE: 'Your AHCS OTP is {#var#}. Valid for 5 minutes.',
+      },
+      fetchImpl: async (_url, init) => {
+        manualBody = JSON.parse(String(init?.body || '{}'));
+        return new Response(
+          JSON.stringify({ return: true, request_id: 'req_manual_456', message: ['Message sent successfully'] }),
+          { status: 200 }
+        );
+      },
+    });
+    expect(okManual.success).toBe(true);
+    expect(manualBody.route).toBe('dlt_manual');
+    expect(manualBody.message).toBe('Your AHCS OTP is 654321. Valid for 5 minutes.');
+    expect(manualBody.template_id).toBe('170700000000001');
+    expect(manualBody.entity_id).toBe('170100000000001');
 
     // HTTP 500 claiming return: true -> REJECTED!
     const badStatus = await sendDltTransactionalOtp({
@@ -490,8 +564,7 @@ describe('Phase 3 India DLT SMS OTP adapter (fake HTTP transport only)', () => {
       envOverride: {
         FAST2SMS_API_KEY: 'fake-key',
         FAST2SMS_SENDER_ID: 'AHCSIN',
-        FAST2SMS_DLT_TEMPLATE_ID: '170700000000001',
-        FAST2SMS_ENTITY_ID: '170100000000001',
+        FAST2SMS_DLT_MESSAGE_ID: '123456',
       },
       fetchImpl: async () => new Response(JSON.stringify({ return: true, request_id: 'req_bad' }), { status: 500 }),
     });

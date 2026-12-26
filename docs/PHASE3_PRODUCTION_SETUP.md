@@ -38,18 +38,25 @@
 - `KYC_S3_FORCE_PATH_STYLE` (`false` for AWS/R2, `true` for MinIO)
 - `KYC_S3_SSE` (`AES256` default)
 
-### D. Controlled Private ClamAV Scanner (NEVER VirusTotal / public APIs)
-- `CLAMAV_HOST` (private VPC/Tailscale/Fly.io/Render private service hostname)
+### D. Controlled Private ClamAV Scanner (NEVER VirusTotal / public unencrypted `clamd`)
+- `CLAMAV_HOST` (private VPC/Tailscale/Fly.io/Render private service hostname — unencrypted public hosts are **rejected** by `resolveClamavConfig()`)
 - `CLAMAV_PORT` (`3310`)
 - `CLAMAV_TIMEOUT_MS` (`15000`)
-- `CLAMAV_TLS` (`true` recommended over untrusted networks)
-- **Failure behavior:** Timeout, unreachable, or unknown response → **`QUARANTINED`** (fail closed; reviewer access & approval blocked).
+- `CLAMAV_TLS` (`true` required for non-private endpoints; strict `rejectUnauthorized: true`)
+- `CLAMAV_CA_CERT_B64` (optional base64-encoded private CA certificate PEM for authenticated TLS)
+- `CLAMAV_PRIVATE_NETWORK` (`true` only if hostname resolves exclusively over private VPC/WireGuard/mesh)
+- `CLAMAV_MAX_SIGNATURE_AGE_HOURS` (`72` default — stale or unparseable `zVERSION` signature DB timestamps fail closed into `QUARANTINED`)
+- **Failure behavior:** Timeout, unreachable, stale signature DB, or unknown response → **`QUARANTINED`** (fail closed; reviewer access & approval blocked).
 
-### E. India DLT-Compliant Transactional SMS OTP (Fast2SMS DLT route)
+### E. India DLT-Compliant Transactional SMS OTP (Official Fast2SMS `bulkV2` Docs)
 - `FAST2SMS_API_KEY`
-- `FAST2SMS_SENDER_ID` (TRAI DLT approved 6-char header)
-- `FAST2SMS_DLT_TEMPLATE_ID` (exact approved OTP template ID)
-- `FAST2SMS_ENTITY_ID` (Principal Entity ID from Jio/Airtel/Vodafone/BSNL DLT portal)
+- `FAST2SMS_SENDER_ID` (TRAI DLT approved 3–6 char header)
+- **Option A (`route: "dlt"` — Fast2SMS DLT Manager):**
+  - `FAST2SMS_DLT_MESSAGE_ID` (numeric **Message ID** from Fast2SMS DLT Manager — NOT the 19-digit TRAI template ID)
+- **Option B (`route: "dlt_manual"` — direct template pass-through):**
+  - `FAST2SMS_DLT_TEMPLATE_ID` (19-digit TRAI content template ID)
+  - `FAST2SMS_ENTITY_ID` (Principal Entity ID)
+  - `FAST2SMS_DLT_MESSAGE_TEMPLATE` (exact character-for-character approved text containing `{#var#}`)
 - *(Alternative)* `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`
 
 ### F. Capability Feature Flags (STRICTLY DEFAULT OFF!)
@@ -82,7 +89,7 @@
 - **Private ClamAV:** Native `zINSTREAM` TCP/TLS adapter verified against local `clamd` protocol test server (benign + EICAR + timeout); needs persistent private `clamav/clamav` container deployed in Abhishek's cloud VPC/account (Vercel serverless cannot run `clamd` inline; requires ~1.5–2 GB RAM).
 - **India DLT SMS:** Adapter strictly enforces Fast2SMS `route: 'dlt'` + `sender_id` + `template_id` + `entity_id`, tested with fake HTTP transport only; TRAI DLT entity/header/template registration + account KYC/credit is required from Abhishek before any live SMS can send.
 - **Legal/Retention Approval:** `AHCS_LEGAL_RETENTION_APPROVED` remains `false` pending review of data retention, consent wording, and DPDP Act compliance.
-- **GitHub Actions workflow scope:** Current OAuth token cannot push `.github/workflows/*.yml`. To run real `minio/minio` + `clamav/clamav` + `postgres:16-alpine` containers in CI, add a workflow step calling `node scripts/ci_phase3_integrations.mjs` on `feature/phase3-production-integrations`.
+- **GitHub Actions CI blocker (`51973717013`):** Docker Hub removed `minio/minio` (`pull access denied for minio/minio`). Update line 94 of `.github/workflows/phase3-integration-ci.yml` to official Quay mirror `quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z` (or `cgr.dev/chainguard/minio:latest` / `chrislusf/seaweedfs`) via connector/owner.
 
 ### Draft GitHub Actions Snippet (for connector / Abhishek)
 ```yaml
@@ -92,7 +99,7 @@ services:
     env: { POSTGRES_USER: ahcs_ci, POSTGRES_PASSWORD: ahcs_ci_local_password, POSTGRES_DB: ahcs_staging_ci }
     ports: ["5432:5432"]
   minio:
-    image: minio/minio:RELEASE.2025-02-03T21-03-04Z
+    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
     command: server /data
     env: { MINIO_ROOT_USER: ahcs_ci_minio, MINIO_ROOT_PASSWORD: ahcs_ci_minio_password }
     ports: ["9000:9000"]

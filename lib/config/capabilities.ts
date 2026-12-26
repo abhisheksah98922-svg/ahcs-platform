@@ -132,6 +132,26 @@ export interface ClamavConfigResolved {
   port: number;
   timeoutMs: number;
   useTls: boolean;
+  caCertPem?: string;
+  maxSignatureAgeHours: number;
+  requireFreshSignatures: boolean;
+  transportMode: 'TLS_AUTHENTICATED' | 'PRIVATE_NETWORK';
+}
+
+function isPrivateNetworkHost(host: string): boolean {
+  const h = host.toLowerCase();
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
+  if (h.endsWith('.internal') || h.endsWith('.local') || h.endsWith('.svc') || h.endsWith('.ts.net')) {
+    return true;
+  }
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  return false;
 }
 
 export function resolveClamavConfig(): ClamavConfigResolved | null {
@@ -139,15 +159,56 @@ export function resolveClamavConfig(): ClamavConfigResolved | null {
   if (!host) return null;
   // Block accidental reference to public third-party scanning services
   const lowerHost = host.toLowerCase();
-  if (lowerHost.includes('virustotal') || lowerHost.includes('metadefender') || lowerHost.includes('hybrid-analysis')) {
+  if (
+    lowerHost.includes('virustotal') ||
+    lowerHost.includes('metadefender') ||
+    lowerHost.includes('hybrid-analysis')
+  ) {
     return null;
   }
+
+  const useTls = (process.env.CLAMAV_TLS || 'false').trim().toLowerCase() === 'true';
+  const privateDeclared = (process.env.CLAMAV_PRIVATE_NETWORK || 'false').trim().toLowerCase() === 'true';
+  const isPrivate = isPrivateNetworkHost(host) || privateDeclared;
+
+  // NEVER permit raw unencrypted public internet clamd exposure!
+  if (!useTls && !isPrivate) {
+    return null;
+  }
+
   const port = Number(process.env.CLAMAV_PORT || '3310');
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
   const timeoutRaw = Number(process.env.CLAMAV_TIMEOUT_MS || '15000');
-  const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw >= 1000 && timeoutRaw <= 60000 ? Math.floor(timeoutRaw) : 15000;
-  const useTls = (process.env.CLAMAV_TLS || 'false').trim().toLowerCase() === 'true';
-  return { host, port, timeoutMs, useTls };
+  const timeoutMs =
+    Number.isFinite(timeoutRaw) && timeoutRaw >= 1000 && timeoutRaw <= 60000
+      ? Math.floor(timeoutRaw)
+      : 15000;
+
+  const maxAgeRaw = Number(process.env.CLAMAV_MAX_SIGNATURE_AGE_HOURS || '72');
+  const maxSignatureAgeHours =
+    Number.isFinite(maxAgeRaw) && maxAgeRaw >= 1 && maxAgeRaw <= 720 ? Math.floor(maxAgeRaw) : 72;
+
+  let caCertPem: string | undefined;
+  const caB64 = (process.env.CLAMAV_CA_CERT_B64 || '').trim();
+  if (caB64) {
+    try {
+      const decoded = Buffer.from(caB64, 'base64').toString('utf8');
+      if (decoded.includes('BEGIN CERTIFICATE')) caCertPem = decoded;
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    host,
+    port,
+    timeoutMs,
+    useTls,
+    caCertPem,
+    maxSignatureAgeHours,
+    requireFreshSignatures: isHostedDeployment() || process.env.CLAMAV_REQUIRE_FRESH_SIGNATURES === 'true',
+    transportMode: useTls ? 'TLS_AUTHENTICATED' : 'PRIVATE_NETWORK',
+  };
 }
 
 export function isClamavConfigured(): boolean {
@@ -158,14 +219,23 @@ export function getDltSmsProviderStatus(): {
   configured: boolean;
   provider: 'FAST2SMS_DLT' | 'TWILIO' | 'NONE';
   dltTemplateBound: boolean;
+  routeMode?: 'dlt' | 'dlt_manual';
 } {
   const fast2Key = (process.env.FAST2SMS_API_KEY || '').trim();
   const senderId = (process.env.FAST2SMS_SENDER_ID || '').trim();
+  const messageId = (process.env.FAST2SMS_DLT_MESSAGE_ID || '').trim();
   const templateId = (process.env.FAST2SMS_DLT_TEMPLATE_ID || '').trim();
   const entityId = (process.env.FAST2SMS_ENTITY_ID || '').trim();
+  const messageTemplate = (process.env.FAST2SMS_DLT_MESSAGE_TEMPLATE || '').trim();
 
-  if (fast2Key && senderId && templateId && entityId) {
-    return { configured: true, provider: 'FAST2SMS_DLT', dltTemplateBound: true };
+  // Official Fast2SMS route=dlt (uses DLT Manager numeric Message ID + sender_id)
+  if (fast2Key && senderId && messageId) {
+    return { configured: true, provider: 'FAST2SMS_DLT', dltTemplateBound: true, routeMode: 'dlt' };
+  }
+
+  // Official Fast2SMS route=dlt_manual (uses full template text with {#var#}, 19-digit template_id & entity_id)
+  if (fast2Key && senderId && templateId && entityId && messageTemplate.includes('{#var#}')) {
+    return { configured: true, provider: 'FAST2SMS_DLT', dltTemplateBound: true, routeMode: 'dlt_manual' };
   }
 
   const twilioSid = (process.env.TWILIO_ACCOUNT_SID || '').trim();

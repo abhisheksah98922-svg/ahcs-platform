@@ -12,8 +12,14 @@ export interface SmsDispatchResult {
 export interface DltSmsEnv {
   FAST2SMS_API_KEY?: string;
   FAST2SMS_SENDER_ID?: string;
+  /** Numeric Message ID assigned by Fast2SMS DLT Manager (for official `route: 'dlt'`). */
+  FAST2SMS_DLT_MESSAGE_ID?: string;
+  /** 19-digit TRAI DLT Template ID (used with `route: 'dlt_manual'`). */
   FAST2SMS_DLT_TEMPLATE_ID?: string;
+  /** TRAI DLT Principal Entity ID (used with `route: 'dlt_manual'`). */
   FAST2SMS_ENTITY_ID?: string;
+  /** Exact approved DLT template text containing `{#var#}` (used with `route: 'dlt_manual'`). */
+  FAST2SMS_DLT_MESSAGE_TEMPLATE?: string;
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
   TWILIO_FROM_NUMBER?: string;
@@ -32,11 +38,19 @@ function extractIndian10Digit(mobile: string): string | null {
 /**
  * India DLT-compliant transactional SMS OTP adapter.
  *
+ * Verified against official Fast2SMS `bulkV2` documentation (https://docs.fast2sms.com):
+ * - `route: 'dlt'` requires:
+ *     `sender_id` (DLT header), `message` (Fast2SMS DLT Manager numeric Message ID),
+ *     `variables_values` (single OTP value without trailing pipe for 1 `{#var#}`), `numbers`.
+ * - `route: 'dlt_manual'` requires:
+ *     `sender_id`, `message` (exact DLT-approved text with `{#var#}` replaced),
+ *     `template_id` (TRAI 19-digit template ID), `entity_id` (Principal Entity ID), `numbers`.
+ * - Response schema: `{ return: boolean, request_id: string, message?: string[] }`.
+ *
  * Security & privacy rules:
  * - Gated behind `AHCS_LIVE_SMS_OTP_ENABLED === 'true'` (DEFAULT OFF).
- * - Fast2SMS uses explicit DLT route (`route: 'dlt'`, `sender_id`, `message` template ID, `entity_id`).
- *   Unapproved non-DLT quick-SMS routes are NOT used.
- * - Strict HTTP status (`res.ok`), timeout (`AbortSignal.timeout`), and JSON response checks.
+ * - Zero non-DLT quick-SMS fallback.
+ * - Strict HTTP status (`res.ok`), timeout (`AbortSignal.timeout`), and JSON schema validation.
  * - NEVER logs OTP codes, phone numbers, API keys, or raw provider payloads.
  * - Injectable `fetchImpl` supports zero-spend fake HTTP transport tests in CI.
  */
@@ -75,16 +89,42 @@ export async function sendDltTransactionalOtp(params: {
 
   const fast2Key = (env.FAST2SMS_API_KEY || '').trim();
   const senderId = (env.FAST2SMS_SENDER_ID || '').trim();
+  const messageId = (env.FAST2SMS_DLT_MESSAGE_ID || '').trim();
   const templateId = (env.FAST2SMS_DLT_TEMPLATE_ID || '').trim();
   const entityId = (env.FAST2SMS_ENTITY_ID || '').trim();
+  const messageTemplate = (env.FAST2SMS_DLT_MESSAGE_TEMPLATE || '').trim();
 
-  // 1. India DLT-compliant Fast2SMS transactional route
+  // 1. Official Fast2SMS DLT (`route: 'dlt'` or `route: 'dlt_manual'`)
   if (fast2Key) {
-    if (!senderId || !templateId || !entityId) {
+    let payload: Record<string, unknown> | null = null;
+
+    if (senderId && messageId) {
+      // Official `route: 'dlt'`: `message` is the Fast2SMS DLT Manager numeric Message ID
+      payload = {
+        route: 'dlt',
+        sender_id: senderId,
+        message: messageId,
+        variables_values: params.code,
+        numbers: indian10,
+      };
+    } else if (senderId && templateId && entityId && messageTemplate.includes('{#var#}')) {
+      // Official `route: 'dlt_manual'`: exact approved template text + TRAI template_id + entity_id
+      payload = {
+        route: 'dlt_manual',
+        sender_id: senderId,
+        message: messageTemplate.replace('{#var#}', params.code),
+        template_id: templateId,
+        entity_id: entityId,
+        numbers: indian10,
+      };
+    }
+
+    if (!payload) {
       return {
         success: false,
         provider: 'FAST2SMS_DLT',
-        error: 'Fast2SMS DLT configuration incomplete (sender_id, template_id, and entity_id are required).',
+        error:
+          'Fast2SMS DLT configuration incomplete. Provide sender_id + FAST2SMS_DLT_MESSAGE_ID (route=dlt), OR sender_id + FAST2SMS_DLT_TEMPLATE_ID + FAST2SMS_ENTITY_ID + FAST2SMS_DLT_MESSAGE_TEMPLATE containing {#var#} (route=dlt_manual).',
         code: 'DLT_CONFIG_INCOMPLETE',
       };
     }
@@ -93,18 +133,10 @@ export async function sendDltTransactionalOtp(params: {
       const res = await fetchFn('https://www.fast2sms.com/dev/bulkV2', {
         method: 'POST',
         headers: {
-          authorization: fast2Key,
+          Authorization: fast2Key,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          route: 'dlt',
-          sender_id: senderId,
-          message: templateId,
-          variables_values: `${params.code}|`,
-          entity_id: entityId,
-          flash: 0,
-          numbers: indian10,
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(timeoutMs),
       });
 
@@ -121,11 +153,17 @@ export async function sendDltTransactionalOtp(params: {
         };
       }
 
+      const validMessageArray =
+        data?.message === undefined ||
+        typeof data.message === 'string' ||
+        Array.isArray(data.message);
+
       const accepted =
         res.ok &&
         data?.return === true &&
         typeof data?.request_id === 'string' &&
-        data.request_id.trim().length > 0;
+        data.request_id.trim().length > 0 &&
+        validMessageArray;
 
       if (!accepted) {
         return {

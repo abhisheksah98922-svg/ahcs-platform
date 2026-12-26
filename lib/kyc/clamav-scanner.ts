@@ -39,7 +39,13 @@ function sendClamdCommand(
     };
 
     const socket = config.useTls
-      ? tls.connect({ host: config.host, port: config.port, servername: config.host })
+      ? tls.connect({
+          host: config.host,
+          port: config.port,
+          servername: config.host,
+          rejectUnauthorized: true,
+          ...(config.caCertPem ? { ca: config.caCertPem } : {}),
+        })
       : net.createConnection({ host: config.host, port: config.port });
 
     const timer = setTimeout(() => {
@@ -106,12 +112,43 @@ export function parseClamdInstreamResponse(rawResponse: string): {
 }
 
 /**
+ * Parses ClamAV `zVERSION` output (`ClamAV 1.4.1/27480/Thu Dec 24 09:20:00 2026`)
+ * and checks signature database freshness against `maxAgeHours`.
+ */
+export function evaluateClamavSignatureFreshness(
+  versionReply: string | null,
+  maxAgeHours: number,
+  now = new Date()
+): { fresh: boolean; reason: string; signatureDateIso: string | null } {
+  if (!versionReply) {
+    return { fresh: false, reason: 'SIGNATURE_DATE_UNKNOWN', signatureDateIso: null };
+  }
+  const parts = versionReply.split('/');
+  if (parts.length < 3) {
+    return { fresh: false, reason: 'SIGNATURE_DATE_UNKNOWN', signatureDateIso: null };
+  }
+  const parsedDate = new Date(parts.slice(2).join('/').trim());
+  if (Number.isNaN(parsedDate.getTime())) {
+    return { fresh: false, reason: 'SIGNATURE_DATE_UNKNOWN', signatureDateIso: null };
+  }
+  const ageMs = now.getTime() - parsedDate.getTime();
+  if (ageMs < -24 * 60 * 60 * 1000) {
+    return { fresh: false, reason: 'SIGNATURE_CLOCK_SKEW', signatureDateIso: parsedDate.toISOString() };
+  }
+  if (ageMs > maxAgeHours * 60 * 60 * 1000) {
+    return { fresh: false, reason: 'SIGNATURE_STALE', signatureDateIso: parsedDate.toISOString() };
+  }
+  return { fresh: true, reason: 'FRESH', signatureDateIso: parsedDate.toISOString() };
+}
+
+/**
  * Scans plaintext bytes directly against our own private controlled ClamAV (`clamd`)
- * instance over TCP/TLS using the native `zINSTREAM` protocol.
+ * instance over authenticated TLS or private network using native `zINSTREAM`.
  *
  * - Never sends documents to VirusTotal or any public scanning service.
+ * - Verifies signature freshness from `zVERSION` when required.
  * - Binds the verdict strictly to `sha256Hex` + `evidenceVersion`.
- * - Fails CLOSED into `QUARANTINED` on unconfigured, unreachable, timeout, or unknown responses.
+ * - Fails CLOSED into `QUARANTINED` on unconfigured, unreachable, timeout, stale signatures, or unknown responses.
  */
 export async function scanBufferWithClamav(params: {
   buffer: Buffer;
@@ -148,15 +185,35 @@ export async function scanBufferWithClamav(params: {
   }
 
   let signatureVersion: string | null = null;
+  let rawVersionReply: string | null = null;
   try {
     const verReply = await sendClamdCommand(config, (socket) => {
       socket.write(Buffer.from('zVERSION\0', 'ascii'));
     });
     if (verReply) {
+      rawVersionReply = verReply;
       signatureVersion = sanitizeVerdictDetail(verReply).slice(0, 80);
     }
   } catch {
-    // Non-fatal; proceed to scan which will fail closed if clamd is unreachable
+    // Fail closed below if signature freshness is required or clamd is unreachable
+  }
+
+  if (config.requireFreshSignatures) {
+    const freshness = evaluateClamavSignatureFreshness(
+      rawVersionReply,
+      config.maxSignatureAgeHours
+    );
+    if (!freshness.fresh) {
+      return {
+        status: 'QUARANTINED',
+        engine: 'CLAMAV_INSTREAM',
+        verdictDetail: freshness.reason,
+        signatureVersion,
+        sha256Bound: sha256Hex,
+        evidenceVersion: params.evidenceVersion,
+        scannedAt,
+      };
+    }
   }
 
   try {
