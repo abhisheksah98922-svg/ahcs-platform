@@ -25,8 +25,8 @@ export default function PharmacyPage() {
         'Zero automatic medicine claims or insurance promises',
         'Consult licensed pharmacists for dispensing advice',
       ]}
-      ctaLabel="Find Nearby Pharmacy"
-      ctaHref="/find-care"
+      ctaLabel="Find Pharmacy"
+      ctaHref="/find-care?category=PHARMACY"
     />
   );
 }

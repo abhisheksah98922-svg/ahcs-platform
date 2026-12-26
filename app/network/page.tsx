@@ -47,6 +47,7 @@ export default function NetworkPage() {
       desc: 'Participating tertiary and secondary hospital centers accepting verified AHCS Smart Cards for emergency break-glass triage and OPD intake.',
       icon: Building2,
       count: hospitalCount,
+      filter: 'HOSPITAL',
       status: hospitalCount > 0 ? `${hospitalCount} Registered Facilities` : 'Network Enrollment Coming Soon',
       isLive: hospitalCount > 0,
     },
@@ -55,6 +56,7 @@ export default function NetworkPage() {
       desc: 'Primary care clinics where members utilize temporary consent keys for seamless consultation history handoffs.',
       icon: Stethoscope,
       count: clinicCount,
+      filter: 'CLINIC',
       status: clinicCount > 0 ? `${clinicCount} Registered Clinics` : 'Network Enrollment Coming Soon',
       isLive: clinicCount > 0,
     },
@@ -63,6 +65,7 @@ export default function NetworkPage() {
       desc: 'Diagnostic centers supporting direct digital PDF report vaulting under the patient’s permanent Client ID.',
       icon: FlaskConical,
       count: labCount,
+      filter: 'LAB',
       status: labCount > 0 ? `${labCount} Registered Labs` : 'Network Enrollment Coming Soon',
       isLive: labCount > 0,
     },
@@ -71,6 +74,7 @@ export default function NetworkPage() {
       desc: 'Network partner pharmacies providing verified medicine dispense and digital prescription adherence support.',
       icon: Pill,
       count: pharmacyCount,
+      filter: 'PHARMACY',
       status: pharmacyCount > 0 ? `${pharmacyCount} Registered Pharmacies` : 'Network Enrollment Coming Soon',
       isLive: pharmacyCount > 0,
     },
@@ -159,8 +163,8 @@ export default function NetworkPage() {
                     </p>
                   </div>
 
-                  <div className="mt-6 pt-4 border-t border-[#DFE7F0]/60 flex items-center justify-between text-xs font-semibold text-[#1769AA]">
-                    <Link href="/find-care" className="hover:underline flex items-center gap-1">
+                  <div className="mt-6 pt-4 border-t border-[#DFE7F0]/60 flex items-center justify-between text-xs font-semibold text-[#00876C]">
+                    <Link href={`/find-care?category=${cat.filter}`} className="hover:underline flex items-center gap-1">
                       <span>View Category Directory</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>

@@ -339,9 +339,9 @@ function CardBack({
             AHCS · Private Health ID
           </span>
         </div>
-        <span className="inline-flex items-center gap-1 text-[8px] text-slate-300" title="NFC capability requires compatible provisioned hardware">
-          <Wifi className="w-3 h-3 rotate-90 text-[#00D2A8]" />
-          <span>{isDemo ? 'NFC-ready (spec)' : 'QR Verify'}</span>
+        <span className="inline-flex items-center gap-1 text-[8px] text-slate-300">
+          <ShieldCheck className="w-3 h-3 text-[#00D2A8]" />
+          <span>{isDemo ? 'SAMPLE' : 'QR Verify'}</span>
         </span>
       </div>
 

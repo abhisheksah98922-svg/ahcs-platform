@@ -151,14 +151,14 @@ export default function MembershipPage() {
 
                 <div className="pt-6 mt-6 border-t border-[#DFE7F0]">
                   <Link
-                    href={`/apply?plan=${plan.id}&billing=${billing}`}
+                    href={`/contact?inquiry=membership&plan=${plan.id}&billing=${billing}`}
                     className={`w-full py-2.5 px-4 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
                       plan.highlight
                         ? 'bg-[#00B38F] hover:bg-[#009E7E] text-white shadow-sm'
                         : 'bg-white hover:bg-[#E6F7F2] text-[#0B2342] border border-[#0B2342]/25'
                     }`}
                   >
-                    <span>Choose Plan</span>
+                    <span>Request information</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
                 </div>

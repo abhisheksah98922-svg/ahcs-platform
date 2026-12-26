@@ -58,20 +58,20 @@ export default function PrivacyPolicyPage() {
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-slate-900">
-              4. Break-Glass Emergency QR Data Minimization
+            <h2 className="text-lg font-bold text-[#0B2342]">
+              4. Privacy-Minimizing Verification &amp; Emergency Access
             </h2>
             <p>
-              In life-threatening situations where a first responder scans your physical or digital health card, our emergency gateway applies strict data minimization: only life-critical parameters (blood group, critical allergies, emergency contact phone) are disclosed. Your full diagnosis records remain private and encrypted.
+              Public verification returns card status only (zero personal names, contact numbers, or medical data). By default, no public health data is disclosed via QR scan. Emergency access to restricted health information requires an authenticated, verified healthcare responder, documented emergency reason, short time-limited scope, and audit logging.
             </p>
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-slate-900">
-              5. Data Storage, Encryption & Security
+            <h2 className="text-lg font-bold text-[#0B2342]">
+              5. Security Safeguards &amp; Compliance Review
             </h2>
             <p>
-              All data in transit is encrypted using TLS 1.3. Identity documents and clinical records at rest are secured with AES-256 encryption. We utilize managed, isolated relational cloud infrastructure with continuous security telemetry.
+              AHCS is designed to use encrypted HTTPS transport, role-based server authorization, private document storage, and minimal audit logging. Formal third-party security audits, penetration testing, and independent DPDP Act compliance review are required before ingesting live patient records in production.
             </p>
           </section>
 

@@ -47,20 +47,20 @@ export default function SupportHubPage() {
 
   const faqs = [
     {
-      q: 'How long does physical card delivery take?',
-      a: 'Once your identity verification is approved by the verification officer, physical NFC smart cards are dispatched within 48 business hours via tracked speed post. Delivery generally takes 3 to 5 business days.'
+      q: 'When will physical Smart Health Cards be dispatched?',
+      a: 'Physical card printing and courier fulfillment are currently pending operational rollout. Verified members can view and print their digital CR80 card directly inside the member portal once approved.'
     },
     {
       q: 'What happens if I lose my AHCS Smart Card?',
-      a: 'You can immediately lock your lost card token with one tap in your Member Dashboard under the Security tab. Your digital Client ID remains valid, and you can order a replacement physical card anytime.'
+      a: 'You can block a lost card reference from your Member Dashboard under My Health Card. Blocking invalidates the old verification reference while preserving your account history.'
     },
     {
-      q: 'Does the Emergency QR reveal my full medical history?',
-      a: 'No. The emergency QR triggers a minimal break-glass emergency profile containing only critical life-saving items: blood group, severe allergies, active medications, and primary emergency contacts. Full diagnosis and treatment files remain securely locked.'
+      q: 'Does scanning the QR reveal medical history?',
+      a: 'No. Public card verification returns credential validity status only — zero personal names, contact numbers, or medical data are exposed. Emergency health information access requires an authenticated, verified responder with a documented reason, time limit, and audit log.'
     },
     {
       q: 'Can a doctor view my records without my permission?',
-      a: 'Never. Healthcare providers must submit a digital consent request specifying the purpose (e.g. Outpatient Encounter) and time duration. Records are accessible only while your consent session is active.'
+      a: 'No. Healthcare providers require explicit, time-bounded member consent (or an authenticated emergency access request) to access permitted records.'
     },
     {
       q: 'Is AHCS affiliated with the Indian Government or Ayushman Bharat?',

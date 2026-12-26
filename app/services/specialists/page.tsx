@@ -25,8 +25,8 @@ export default function SpecialistsPage() {
         'No automatic exposure of unrelated history',
         'Transparent audit trail of provider access',
       ]}
-      ctaLabel="Find a Doctor or Clinic"
-      ctaHref="/find-care"
+      ctaLabel="Find a Clinic or Doctor"
+      ctaHref="/find-care?category=CLINIC"
     />
   );
 }

@@ -82,11 +82,11 @@ export default function HealthCardPage() {
 
                 <a
                   href="/downloads/ahcs_smart_card_cr80.pdf"
-                  download
+                  download="AHCS-Sample-Card-DEMO-CR80.pdf"
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white hover:bg-[#E6F7F2] text-[#0B2342] border border-[#DFE7F0] text-xs font-bold shadow-subtle transition-colors"
                 >
                   <Download className="w-4 h-4 text-[#00B38F]" />
-                  <span>Download Sample PDF</span>
+                  <span>Sample card (DEMO) — PDF</span>
                 </a>
               </div>
             </div>
@@ -180,11 +180,11 @@ export default function HealthCardPage() {
               </button>
               <a
                 href="/downloads/ahcs_smart_card_cr80.pdf"
-                download
+                download="AHCS-Sample-Card-DEMO-CR80.pdf"
                 className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#0B2342] hover:bg-[#14355E] text-white text-xs font-bold shadow-sm transition-colors"
               >
                 <Download className="w-4 h-4 text-[#00D2A8]" />
-                <span>Download Printable Card (PDF)</span>
+                <span>Sample card (DEMO) — PDF</span>
               </a>
             </div>
           </div>

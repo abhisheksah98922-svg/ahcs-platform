@@ -104,12 +104,12 @@ export default function DiagnosticsServicePage() {
 
             {/* Full-width Teal CTA */}
             <Link
-              href="/find-care"
+              href="/find-care?category=LAB"
               className="w-full py-3.5 px-5 rounded-xl bg-[#00B38F] hover:bg-[#009E7E] text-white text-sm font-bold flex items-center justify-between shadow-sm transition-all"
             >
               <span className="inline-flex items-center gap-2">
                 <Calendar className="w-4 h-4" />
-                <span>Request Appointment</span>
+                <span>Find a Diagnostic Provider</span>
               </span>
               <ChevronRight className="w-4 h-4" />
             </Link>
