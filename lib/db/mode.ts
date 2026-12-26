@@ -49,10 +49,18 @@ export function isLocalSyntheticDemoAllowed(): boolean {
   if (isPersistentDbMode()) {
     return false;
   }
+  // Never allow local synthetic JSON store on deployed Vercel production
   if (process.env.VERCEL_ENV === 'production') {
-    return process.env.AHCS_ALLOW_LOCAL_DEMO_IN_PROD === 'true';
+    return false;
   }
-  return true;
+  // Require explicit preview/staging, test, development, or AHCS_LOCAL_DEMO_MODE opt-in
+  return (
+    process.env.VERCEL_ENV === 'preview' ||
+    process.env.AHCS_STAGING_MODE === 'true' ||
+    process.env.AHCS_LOCAL_DEMO_MODE === 'true' ||
+    process.env.NODE_ENV === 'test' ||
+    process.env.NODE_ENV === 'development'
+  );
 }
 
 export function sanitizeAuditMetadata(

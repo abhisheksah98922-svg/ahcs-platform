@@ -62,9 +62,34 @@ export function isStagingTestOtpAllowed(identifier: string): boolean {
 /**
  * Ephemeral staging-only HMAC secret derived purely from staging env
  * (never reuses production SESSION_SECRET or live credentials).
+ * Fails closed when persistent PostgreSQL mode or production is active
+ * without a strong configured secret.
  */
 export function getStagingSigningSecret(): string {
-  return process.env.STAGING_EPHEMERAL_SECRET || 'ahcs-isolated-staging-preview-only-do-not-use-in-prod';
+  const configured = process.env.STAGING_EPHEMERAL_SECRET?.trim() || '';
+  const lower = configured.toLowerCase();
+  const isWeak =
+    lower.includes('replace-with-') ||
+    lower.includes('change-me') ||
+    lower.includes('do-not-use-in-prod');
+
+  if (configured.length >= 16 && !isWeak) {
+    return configured;
+  }
+
+  const persistent =
+    Boolean(process.env.DATABASE_URL?.trim()) ||
+    process.env.AHCS_PERSISTENCE_MODE?.trim().toLowerCase() === 'postgres';
+
+  if (process.env.VERCEL_ENV === 'production' || persistent) {
+    const err = new Error(
+      'STAGING_EPHEMERAL_SECRET (min 16 chars) must be explicitly configured when persistent mode or production is active.'
+    ) as Error & { statusCode?: number };
+    err.statusCode = 503;
+    throw err;
+  }
+
+  return 'ahcs-isolated-staging-preview-only-do-not-use-in-prod';
 }
 
 /**

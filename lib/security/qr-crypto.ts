@@ -1,25 +1,53 @@
 import crypto from 'crypto';
 import { getStagingSigningSecret, isStagingMode } from '../staging';
+import { isPersistentDbMode, PersistentDatabaseError } from '../db/mode';
+
+function isWeakPlaceholder(secret: string): boolean {
+  const lower = secret.toLowerCase();
+  return (
+    lower.includes('replace-with-') ||
+    lower.includes('change-me') ||
+    lower.includes('dev-secret') ||
+    lower.includes('do-not-use-in-prod')
+  );
+}
 
 function getCryptoSecret(purpose: string): string {
-  const configured =
+  const persistent = isPersistentDbMode();
+  const isProd = process.env.VERCEL_ENV === 'production';
+
+  const primary =
     process.env.PEPPER_SECRET?.trim() ||
     process.env.SESSION_SECRET?.trim() ||
     '';
 
-  if (configured.length >= 16) {
-    return `${configured}:${purpose}`;
+  if (primary.length >= 16 && !isWeakPlaceholder(primary)) {
+    return `${primary}:${purpose}`;
   }
 
-  if (process.env.VERCEL_ENV === 'production') {
-    throw new Error(`Missing required server cryptographic secret for ${purpose}`);
+  // Allow explicitly configured STAGING_EPHEMERAL_SECRET ONLY in non-production staging
+  if (isStagingMode() && !isProd) {
+    const stg = process.env.STAGING_EPHEMERAL_SECRET?.trim() || '';
+    if (stg.length >= 16 && !isWeakPlaceholder(stg)) {
+      return `${stg}:${purpose}`;
+    }
   }
 
+  // Fail closed in persistent PostgreSQL mode or production — NO hardcoded fallback key!
+  if (persistent || isProd) {
+    throw new PersistentDatabaseError(
+      'Cryptographic secret is not configured. Set a strong PEPPER_SECRET or SESSION_SECRET (min 16 chars) — or STAGING_EPHEMERAL_SECRET in isolated staging.',
+      503,
+      'CRYPTO_SECRET_MISSING'
+    );
+  }
+
+  // Explicit non-persistent local dev/demo/unit-test only
   if (isStagingMode()) {
     return `${getStagingSigningSecret()}:${purpose}`;
   }
 
-  return `ahcs-local-dev-only-secret-change-me:${purpose}`;
+  return `ahcs-local-dev-only-ephemeral:${purpose}`;
 }
 
 export function hashQrToken(rawToken: string): string {

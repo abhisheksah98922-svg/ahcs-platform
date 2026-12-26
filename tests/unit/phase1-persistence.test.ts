@@ -15,6 +15,7 @@ import {
   hashOtpWithPepper,
   hashQrToken,
 } from '@/lib/security/qr-crypto';
+import { getStagingSigningSecret } from '@/lib/staging';
 import {
   pgActivateCard,
   pgCreateOtpAttempt,
@@ -452,24 +453,114 @@ describe('Phase 1 Transactional Core Workflow (Mocked Prisma Unit Verification)'
   });
 });
 
-describe('Non-Destructive Migration Safety Check', () => {
-  it('contains zero DROP TABLE, TRUNCATE, or DELETE FROM statements', () => {
-    const sqlPath = path.join(
-      process.cwd(),
-      'prisma',
-      'migrations',
+describe('Non-Destructive Migration Chain & Order Check', () => {
+  it('places baseline migration strictly before Phase 1 additive migration and contains zero destructive SQL', () => {
+    const migrationsDir = path.join(process.cwd(), 'prisma', 'migrations');
+    const dirs = fs
+      .readdirSync(migrationsDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort();
+
+    expect(dirs).toEqual([
+      '20261225000000_baseline_schema',
       '20261226000000_phase1_card_workflow',
-      'migration.sql'
-    );
-    expect(fs.existsSync(sqlPath)).toBe(true);
-    const raw = fs.readFileSync(sqlPath, 'utf-8');
-    const sqlWithoutComments = raw
-      .split(/\r?\n/)
-      .filter((line) => !line.trim().startsWith('--'))
-      .join('\n')
-      .toUpperCase();
-    expect(sqlWithoutComments).not.toContain('DROP TABLE');
-    expect(sqlWithoutComments).not.toContain('TRUNCATE');
-    expect(sqlWithoutComments).not.toContain('DELETE FROM');
+    ]);
+
+    const baselinePath = path.join(migrationsDir, '20261225000000_baseline_schema', 'migration.sql');
+    const phase1Path = path.join(migrationsDir, '20261226000000_phase1_card_workflow', 'migration.sql');
+    const baselineRaw = fs.readFileSync(baselinePath, 'utf-8');
+    const phase1Raw = fs.readFileSync(phase1Path, 'utf-8');
+
+    for (const table of [
+      'User',
+      'Session',
+      'OtpAttempt',
+      'UserRole',
+      'Organization',
+      'Profile',
+      'IdentityDocument',
+      'VerificationCase',
+      'ClientId',
+      'CardToken',
+      'AuditLog',
+    ]) {
+      expect(baselineRaw).toContain(`CREATE TABLE "${table}"`);
+    }
+
+    for (const raw of [baselineRaw, phase1Raw]) {
+      const sqlWithoutComments = raw
+        .split(/\r?\n/)
+        .filter((line) => !line.trim().startsWith('--'))
+        .join('\n')
+        .toUpperCase();
+      expect(sqlWithoutComments).not.toContain('DROP TABLE');
+      expect(sqlWithoutComments).not.toContain('TRUNCATE');
+      expect(sqlWithoutComments).not.toContain('DELETE FROM');
+    }
+  });
+});
+
+describe('Fail-Closed Crypto Secrets & Production Demo Guard', () => {
+  it('refuses local synthetic JSON store unconditionally in deployed Vercel production', () => {
+    delete process.env.DATABASE_URL;
+    delete process.env.AHCS_PERSISTENCE_MODE;
+    process.env.VERCEL_ENV = 'production';
+    process.env.AHCS_ALLOW_LOCAL_DEMO_IN_PROD = 'true';
+    expect(isLocalSyntheticDemoAllowed()).toBe(false);
+  });
+
+  it('throws CRYPTO_SECRET_MISSING in persistent mode when no strong secret is configured', () => {
+    process.env.AHCS_PERSISTENCE_MODE = 'postgres';
+    delete process.env.PEPPER_SECRET;
+    delete process.env.SESSION_SECRET;
+    delete process.env.STAGING_EPHEMERAL_SECRET;
+
+    expect(() => encryptQrToken('opaque_test_token')).toThrow(PersistentDatabaseError);
+    expect(() => hashOtpWithPepper('+919000000101', '123456')).toThrow(PersistentDatabaseError);
+    expect(() => getStagingSigningSecret()).toThrow();
+
+    // Weak placeholder secret MUST also be rejected
+    process.env.PEPPER_SECRET = 'replace-with-a-secure-random-32-character-pepper-secret-in-production';
+    expect(() => encryptQrToken('opaque_test_token')).toThrow(PersistentDatabaseError);
+
+    // Strong secret succeeds
+    process.env.PEPPER_SECRET = 's3cur3_unit_t3st_p3pp3r_k3y_2026_random_entropy';
+    const enc = encryptQrToken('opaque_test_token');
+    expect(decryptQrToken(enc)).toBe('opaque_test_token');
+  });
+
+  it('allows strong STAGING_EPHEMERAL_SECRET in non-production staging persistent mode', () => {
+    delete process.env.PEPPER_SECRET;
+    delete process.env.SESSION_SECRET;
+    delete process.env.VERCEL_ENV;
+    process.env.AHCS_PERSISTENCE_MODE = 'postgres';
+    process.env.AHCS_STAGING_MODE = 'true';
+    process.env.STAGING_EPHEMERAL_SECRET = 'stg_unit_t3st_ephemeral_secret_2026_987654';
+
+    expect(getStagingSigningSecret()).toBe('stg_unit_t3st_ephemeral_secret_2026_987654');
+    const enc = encryptQrToken('stg_opaque_token');
+    expect(decryptQrToken(enc)).toBe('stg_opaque_token');
+
+    // MUST NOT use STAGING_EPHEMERAL_SECRET when VERCEL_ENV=production
+    process.env.VERCEL_ENV = 'production';
+    expect(() => encryptQrToken('stg_opaque_token')).toThrow(PersistentDatabaseError);
+  });
+
+  it('never logs raw OTP codes or secrets in auth/crypto/workflow modules', () => {
+    for (const rel of [
+      'lib/auth/otp.ts',
+      'lib/db/pg-workflow.ts',
+      'lib/security/qr-crypto.ts',
+      'app/api/v1/auth/otp/send/route.ts',
+    ]) {
+      const content = fs.readFileSync(path.join(process.cwd(), rel), 'utf-8');
+      const consoleLines = content
+        .split(/\r?\n/)
+        .filter((line) => line.includes('console.'));
+      for (const line of consoleLines) {
+        expect(line).not.toMatch(/rawCode|\bCODE=|\bOTP for\b|devCode/i);
+      }
+    }
   });
 });
