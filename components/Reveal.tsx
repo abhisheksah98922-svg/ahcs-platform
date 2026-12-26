@@ -36,7 +36,7 @@ export function Reveal({
           }
         });
       },
-      { threshold: 0.12, rootMargin: '0px 0px -30px 0px' }
+      { threshold: 0.02, rootMargin: '80px 0px 80px 0px' }
     );
 
     observer.observe(el);
@@ -45,18 +45,18 @@ export function Reveal({
 
   const initialTransform =
     direction === 'up'
-      ? 'translate-y-5'
+      ? 'translate-y-4'
       : direction === 'left'
-        ? '-translate-x-5'
+        ? '-translate-x-4'
         : direction === 'right'
-          ? 'translate-x-5'
+          ? 'translate-x-4'
           : '';
 
   return (
     <div
       ref={ref}
       style={{ transitionDelay: `${delay}ms` }}
-      className={`transition-all duration-700 ease-out will-change-transform ${
+      className={`transition-all duration-500 ease-out will-change-transform ${
         visible ? 'opacity-100 translate-y-0 translate-x-0' : `opacity-0 ${initialTransform}`
       } ${className}`}
     >
