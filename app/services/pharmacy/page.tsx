@@ -14,8 +14,8 @@ export default function PharmacyPage() {
       description="Keep your active medication list and prescriptions organized so pharmacy visits are clearer and safer."
       summary="Track allergies and prescribed medications in one place to help reduce accidental interactions during care."
       availability="Participating retail pharmacies are shown in the directory once licensed verification is complete."
-      heroImage="/images/service-mobile-clinic.jpg"
-      heroAlt="Healthcare coordination vehicle serving local residents"
+      heroImage="/images/service-pharmacy.jpg"
+      heroAlt="Pharmacist handing a plain prescription bag at a modern pharmacy counter"
       icon={Pill}
       highlights={[
         'Centralized active medication tracker',
