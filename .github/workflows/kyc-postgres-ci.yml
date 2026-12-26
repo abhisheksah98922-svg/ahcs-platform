@@ -101,7 +101,7 @@ jobs:
       - name: Typecheck & unit tests
         run: |
           npx tsc --noEmit --incremental false
-          env -u NEXT_PUBLIC_APP_URL npx vitest run
+          env -u NEXT_PUBLIC_APP_URL -u AHCS_ALLOW_UNSCANNED_FIXTURE_APPROVAL NODE_ENV=test npx vitest run
 
       - name: Build production bundle for staging Postgres E2E
         run: npx next build
