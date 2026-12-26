@@ -39,6 +39,35 @@ enum CardStatus {
   REPLACED
 }
 
+enum KycStage {
+  DRAFT
+  OTP_VERIFIED
+  PROFILE_COMPLETE
+  DOCUMENT_PENDING
+  PHOTO_PENDING
+  SUBMITTED
+  UNDER_REVIEW
+  RESUBMISSION_REQUIRED
+  GUARDIAN_REQUIRED
+  APPROVED
+  REJECTED
+}
+
+enum EnrollmentDocCategory {
+  PASSPORT
+  DRIVING_LICENCE
+  VOTER_ID
+  OTHER_GOVT_ID
+  PAN_OPTIONAL
+}
+
+enum MalwareScanStatus {
+  PENDING_SCANNER_UNCONFIGURED
+  CLEAN
+  QUARANTINED
+  REJECTED
+}
+
 enum VerificationCaseStatus {
   UNASSIGNED
   UNDER_REVIEW
@@ -130,6 +159,10 @@ model User {
   notifications           Notification[]
   employeeMemberships     EmployeeMembership[]
   providerStaff           ProviderStaff[]
+  kycDraft                KycEnrollmentDraft?
+  kycConsentRecords       KycConsentRecord[]
+  privacyRequests         PrivacyRequest[]
+  encryptedObjects        EncryptedObjectMeta[]
 
   @@index([phone])
 }
@@ -743,4 +776,100 @@ model HomeCareRequest {
   updatedAt     DateTime @updatedAt
 
   @@index([city, status])
+}
+
+// ----------------------------------------------------
+// PHASE 2: REAL VERIFIED ENROLLMENT, KYC & CONSENT
+// ----------------------------------------------------
+
+model KycEnrollmentDraft {
+  id                      String                 @id @default(uuid())
+  userId                  String                 @unique
+  stage                   KycStage               @default(DRAFT)
+  displayCardName         String?
+  isAdultConfirmed        Boolean                @default(false)
+  guardianRequired        Boolean                @default(false)
+  optionalEmail           String?
+  optionalEmailVerifiedAt DateTime?
+  selectedDocCategory     EnrollmentDocCategory?
+  docPurposeNote          String?
+  docNumberMasked         String?
+  docNumberHash           String?
+  documentObjectKey       String?
+  photoObjectKey          String?
+  photoCaptureSource      String?                // 'CAMERA' | 'UPLOAD'
+  livenessVerified        Boolean                @default(false)
+  consentIdentityVerif    Boolean                @default(false)
+  consentPhoto            Boolean                @default(false)
+  consentOptionalComms    Boolean                @default(false)
+  consentNoticeVersion    String                 @default("2026-12-v1")
+  retentionPolicyVersion  String                 @default("2026-12-draft-v1")
+  consentedAt             DateTime?
+  resubmissionNote        String?
+  rejectionReason         String?
+  duplicateEscalated      Boolean                @default(false)
+  assignedReviewerId      String?
+  reviewedById            String?
+  reviewedAt              DateTime?
+  submittedAt             DateTime?
+  lastStepCompleted       Int                    @default(1)
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+
+  user                    User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([stage])
+  @@index([docNumberHash])
+  @@index([assignedReviewerId])
+}
+
+model EncryptedObjectMeta {
+  id               String            @id @default(uuid())
+  ownerUserId      String
+  objectKey        String            @unique
+  purpose          String            // 'IDENTITY_DOC' | 'PORTRAIT_PHOTO'
+  mimeType         String            // image/jpeg, image/png, application/pdf
+  sizeBytes        Int
+  sha256Hex        String
+  ivB64            String
+  authTagB64       String
+  encryptionScheme String            @default("AES-256-GCM")
+  scanStatus       MalwareScanStatus @default(PENDING_SCANNER_UNCONFIGURED)
+  expiresAt        DateTime?
+  deletedAt        DateTime?
+  createdAt        DateTime          @default(now())
+
+  owner            User              @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId, purpose])
+}
+
+model KycConsentRecord {
+  id            String    @id @default(uuid())
+  userId        String
+  consentType   String    // 'IDENTITY_VERIFICATION' | 'PORTRAIT_CAPTURE' | 'OPTIONAL_COMMS'
+  granted       Boolean
+  noticeVersion String
+  language      String    @default("en")
+  ipAddress     String?
+  userAgent     String?
+  withdrawnAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, consentType])
+}
+
+model PrivacyRequest {
+  id          String   @id @default(uuid())
+  userId      String
+  requestType String   // 'WITHDRAW_CONSENT' | 'CORRECT_DATA' | 'DELETE_DATA'
+  reason      String?
+  status      String   @default("OPEN")
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
 }

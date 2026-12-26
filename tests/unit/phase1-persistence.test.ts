@@ -462,10 +462,10 @@ describe('Non-Destructive Migration Chain & Order Check', () => {
       .map((d) => d.name)
       .sort();
 
-    expect(dirs).toEqual([
-      '20261225000000_baseline_schema',
-      '20261226000000_phase1_card_workflow',
-    ]);
+    const baseIdx = dirs.indexOf('20261225000000_baseline_schema');
+    const phase1Idx = dirs.indexOf('20261226000000_phase1_card_workflow');
+    expect(baseIdx).toBe(0);
+    expect(phase1Idx).toBe(1);
 
     const baselinePath = path.join(migrationsDir, '20261225000000_baseline_schema', 'migration.sql');
     const phase1Path = path.join(migrationsDir, '20261226000000_phase1_card_workflow', 'migration.sql');

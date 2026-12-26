@@ -83,7 +83,7 @@ export default function RegisterPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mobileNumber: normalized,
+          mobileNumber: channel === 'MOBILE' ? normalized : undefined,
           email: channel === 'EMAIL' ? normalized : undefined,
           code: code.trim(),
         }),
