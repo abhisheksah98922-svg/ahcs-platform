@@ -94,7 +94,7 @@ jobs:
       - name: Typecheck & unit tests
         run: |
           npx tsc --noEmit --incremental false
-          npx vitest run
+          env -u NEXT_PUBLIC_APP_URL npx vitest run
 
       - name: Build production bundle for staging Postgres E2E
         run: npx next build
