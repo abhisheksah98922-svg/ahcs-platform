@@ -162,41 +162,49 @@ export function getSafeFixtureStoreDir(): string {
   return target;
 }
 
+function isHostedDeployment(): boolean {
+  return (
+    process.env.VERCEL_ENV === 'production' ||
+    process.env.VERCEL_ENV === 'preview' ||
+    Boolean(process.env.VERCEL)
+  );
+}
+
 /**
- * Strictly refuses ALL production uploads/evidence/storage — even if S3 or scanner
- * env vars are populated — because real S3 SDK + malware scanner integrations are
- * NOT yet implemented in this codebase. Never fakes `CLEAN` status.
+ * Strictly refuses ALL hosted deployments (production, preview, ANY Vercel deployment)
+ * for local encrypted fixture storage — even if S3 or scanner env vars are populated —
+ * because real S3 SDK + malware scanner integrations are NOT yet implemented.
  *
- * Local isolated encrypted fixture mode is allowed ONLY when:
- *  - `VERCEL_ENV !== 'production'`
+ * Local encrypted fixture mode is allowed ONLY when:
+ *  - NOT a hosted deployment (`!VERCEL && VERCEL_ENV !== 'production' && VERCEL_ENV !== 'preview'`)
  *  - explicit opt-in (`AHCS_KYC_FIXTURE_ENABLED === 'true'` OR `NODE_ENV === 'test'`)
  *  - safe directory outside repo/`public/`
- *  - when running on Vercel Preview, caller identifier MUST be on synthetic allowlist
+ *  - allowlisted synthetic account identifier when running outside unit test harness
  */
 export function assertUploadAllowedInEnvironment(accountIdentifier?: string | null): 'LOCAL_FIXTURE' {
-  // 1. UNCONDITIONAL PRODUCTION BLOCK — no fake S3 or fake malware scan!
-  if (process.env.VERCEL_ENV === 'production') {
+  // 1. UNCONDITIONAL HOSTED DEPLOYMENT BLOCK — zero local fixture on Vercel prod OR preview!
+  if (isHostedDeployment()) {
     throw new PersistentDatabaseError(
-      'Private encrypted KYC uploads are disabled in production until real private object storage and malware scanner integrations are implemented and verified.',
+      'Private encrypted KYC uploads are disabled on hosted deployments until real private object storage and malware scanner integrations are implemented and verified.',
       503,
       'PRIVATE_STORAGE_NOT_IMPLEMENTED'
     );
   }
 
-  // 2. Require explicit synthetic fixture opt-in (never reachable silently in public Preview)
+  // 2. Require explicit local/CI synthetic fixture opt-in
   const fixtureOptIn =
     process.env.AHCS_KYC_FIXTURE_ENABLED === 'true' ||
     process.env.NODE_ENV === 'test';
   if (!fixtureOptIn) {
     throw new PersistentDatabaseError(
-      'KYC evidence uploads require explicit synthetic fixture mode (AHCS_KYC_FIXTURE_ENABLED=true) in isolated staging/CI.',
+      'KYC evidence uploads require explicit synthetic fixture mode (AHCS_KYC_FIXTURE_ENABLED=true) in isolated local/CI environments.',
       503,
       'FIXTURE_MODE_DISABLED'
     );
   }
 
-  // 3. On Vercel Preview, restrict strictly to allowlisted synthetic accounts
-  if (process.env.VERCEL_ENV === 'preview') {
+  // 3. Apply allowlisted synthetic identity restriction EVERYWHERE outside raw unit tests
+  if (process.env.NODE_ENV !== 'test') {
     if (!accountIdentifier || !isStagingTestOtpAllowed(accountIdentifier)) {
       throw new PersistentDatabaseError(
         'Synthetic KYC fixture uploads are restricted to allowlisted synthetic test accounts only.',
@@ -204,6 +212,12 @@ export function assertUploadAllowedInEnvironment(accountIdentifier?: string | nu
         'NON_ALLOWLISTED_ACCOUNT'
       );
     }
+  } else if (accountIdentifier && !accountIdentifier.startsWith('usr_') && !isStagingTestOtpAllowed(accountIdentifier)) {
+    throw new PersistentDatabaseError(
+      'Synthetic KYC fixture uploads are restricted to allowlisted synthetic test accounts only.',
+      403,
+      'NON_ALLOWLISTED_ACCOUNT'
+    );
   }
 
   // 4. Validate safe directory outside repo/public and strong key when persistent
@@ -212,12 +226,16 @@ export function assertUploadAllowedInEnvironment(accountIdentifier?: string | nu
   return 'LOCAL_FIXTURE';
 }
 
-export function isUnscannedFixtureApprovalAllowed(): boolean {
-  if (process.env.VERCEL_ENV === 'production') return false;
-  return (
+export function isUnscannedFixtureApprovalAllowed(applicantIdentifier?: string | null): boolean {
+  if (isHostedDeployment()) return false;
+  const optedIn =
     process.env.AHCS_ALLOW_UNSCANNED_FIXTURE_APPROVAL === 'true' ||
-    process.env.NODE_ENV === 'test'
-  );
+    process.env.NODE_ENV === 'test';
+  if (!optedIn) return false;
+  if (process.env.NODE_ENV !== 'test') {
+    if (!applicantIdentifier || !isStagingTestOtpAllowed(applicantIdentifier)) return false;
+  }
+  return true;
 }
 
 export interface StoredEncryptedObject {
@@ -276,9 +294,9 @@ export function getDecryptedObject(params: {
   ivB64: string;
   authTagB64: string;
 }): Buffer {
-  if (process.env.VERCEL_ENV === 'production') {
+  if (isHostedDeployment()) {
     throw new PersistentDatabaseError(
-      'Private KYC evidence retrieval is disabled in production until real storage integration exists.',
+      'Private KYC evidence retrieval is disabled on hosted deployments until real storage integration exists.',
       503,
       'PRIVATE_STORAGE_NOT_IMPLEMENTED'
     );
@@ -308,18 +326,21 @@ export function deleteEncryptedObject(objectKey: string): void {
 }
 
 /**
- * Short-lived HMAC-signed retrieval token bound to (objectKey, actorUserId, sessionId, exp).
- * Default TTL: 120 seconds. Server ALWAYS re-checks live role AND assignment on retrieval!
+ * Short-lived HMAC-signed retrieval token bound to:
+ *   (objectKey, actorUserId, sessionId, bindingTag [assignment/submission epoch], exp).
+ * Default TTL: 120 seconds. Resubmission changes `bindingTag` and clears assignment,
+ * immediately invalidating all prior signed tokens!
  */
 export function createSignedEvidenceToken(
   objectKey: string,
   actorUserId: string,
   sessionId: string,
-  ttlSeconds = 120
+  ttlSeconds = 120,
+  bindingTag = 'v1'
 ): string {
   const key = getEncryptionKeyBuffer();
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
-  const sessHash = crypto.createHash('sha256').update(sessionId).digest('base64url').slice(0, 16);
+  const sessHash = crypto.createHash('sha256').update(`${sessionId}:${bindingTag}`).digest('base64url').slice(0, 16);
   const payload = `${objectKey}.${actorUserId}.${sessHash}.${exp}`;
   const sig = crypto.createHmac('sha256', key).update(payload).digest('base64url');
   return `${payload}.${sig}`;
@@ -328,7 +349,8 @@ export function createSignedEvidenceToken(
 export function verifySignedEvidenceToken(
   token: string,
   expectedObjectKey: string,
-  expectedSessionId: string
+  expectedSessionId: string,
+  expectedBindingTag = 'v1'
 ): { actorUserId: string } | null {
   try {
     const parts = token.split('.');
@@ -338,7 +360,7 @@ export function verifySignedEvidenceToken(
 
     const expectedSessHash = crypto
       .createHash('sha256')
-      .update(expectedSessionId)
+      .update(`${expectedSessionId}:${expectedBindingTag}`)
       .digest('base64url')
       .slice(0, 16);
     if (sessHash !== expectedSessHash) return null;

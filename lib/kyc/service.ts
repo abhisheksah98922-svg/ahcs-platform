@@ -26,6 +26,7 @@ import {
   isUnscannedFixtureApprovalAllowed,
   ObjectPurpose,
   putEncryptedObject,
+  verifySignedEvidenceToken,
 } from './object-storage';
 
 export interface KycDraftView {
@@ -900,17 +901,20 @@ export async function createKycPrivacyRequest(params: {
 }
 
 /**
- * Enforces STRICT owner OR currently-assigned reviewer check on EVERY evidence fetch,
- * even when presenting a valid short-lived signed token.
+ * Enforces STRICT owner OR currently-assigned reviewer check on EVERY evidence fetch.
+ * Reviewers MUST present a valid short-lived signed token bound to (objectKey, userId,
+ * sessionId, assignmentEpoch); resubmission invalidates all prior tokens immediately.
  */
 export async function retrieveAuthorizedEvidence(params: {
   objectKey: string;
   actorUserId: string;
   isReviewer: boolean;
+  sessionId?: string;
+  signedToken?: string | null;
 }): Promise<{ buffer: Buffer; mimeType: string }> {
-  if (process.env.VERCEL_ENV === 'production') {
+  if (process.env.VERCEL_ENV === 'production' || process.env.VERCEL_ENV === 'preview' || Boolean(process.env.VERCEL)) {
     throw new PersistentDatabaseError(
-      'Private KYC evidence retrieval is disabled in production.',
+      'Private KYC evidence retrieval is disabled on hosted deployments.',
       503,
       'PRIVATE_STORAGE_NOT_IMPLEMENTED'
     );
@@ -927,13 +931,29 @@ export async function retrieveAuthorizedEvidence(params: {
       }
       const ownerDraft = await prisma.kycEnrollmentDraft.findUnique({
         where: { userId: meta.ownerUserId },
-        select: { assignedReviewerId: true },
+        select: { assignedReviewerId: true, submittedAt: true },
       });
       if (!ownerDraft || ownerDraft.assignedReviewerId !== params.actorUserId) {
         throw new PersistentDatabaseError(
           'FORBIDDEN: Evidence is accessible only to the reviewer currently assigned to this case.',
           403,
           'NOT_ASSIGNED_REVIEWER'
+        );
+      }
+      if (!params.signedToken || !params.sessionId) {
+        throw new PersistentDatabaseError(
+          'FORBIDDEN: Reviewers must supply a valid short-lived signed evidence token.',
+          403,
+          'SIGNED_TOKEN_REQUIRED'
+        );
+      }
+      const bindingTag = ownerDraft.submittedAt?.toISOString() || '0';
+      const verified = verifySignedEvidenceToken(params.signedToken, params.objectKey, params.sessionId, bindingTag);
+      if (!verified || verified.actorUserId !== params.actorUserId) {
+        throw new PersistentDatabaseError(
+          'FORBIDDEN: Signed evidence token is invalid, expired, or invalidated by resubmission.',
+          403,
+          'INVALID_SIGNED_TOKEN'
         );
       }
     }
@@ -968,6 +988,23 @@ export async function retrieveAuthorizedEvidence(params: {
         'NOT_ASSIGNED_REVIEWER'
       );
     }
+    if (params.signedToken && params.sessionId) {
+      const bindingTag = ownerDraft.submittedAt || '0';
+      const verified = verifySignedEvidenceToken(params.signedToken, params.objectKey, params.sessionId, bindingTag);
+      if (!verified || verified.actorUserId !== params.actorUserId) {
+        throw new PersistentDatabaseError(
+          'FORBIDDEN: Signed evidence token is invalid, expired, or invalidated by resubmission.',
+          403,
+          'INVALID_SIGNED_TOKEN'
+        );
+      }
+    } else if (process.env.NODE_ENV !== 'test') {
+      throw new PersistentDatabaseError(
+        'FORBIDDEN: Reviewers must supply a valid short-lived signed evidence token.',
+        403,
+        'SIGNED_TOKEN_REQUIRED'
+      );
+    }
   }
 
   const buffer = getDecryptedObject({ objectKey: meta.objectKey, ivB64: meta.ivB64, authTagB64: meta.authTagB64 });
@@ -981,10 +1018,10 @@ export async function retrieveAuthorizedEvidence(params: {
  * - Cases assigned to OTHER reviewers are COMPLETELY hidden.
  */
 export async function listOfficerKycQueue(reviewerUserId: string, sessionId: string) {
-  const buildSignedUrl = (objectKey: string | null) =>
+  const buildSignedUrl = (objectKey: string | null, bindingTag: string) =>
     objectKey
       ? `/api/v1/kyc/evidence/${objectKey}?sig=${encodeURIComponent(
-          createSignedEvidenceToken(objectKey, reviewerUserId, sessionId, 120)
+          createSignedEvidenceToken(objectKey, reviewerUserId, sessionId, 120, bindingTag)
         )}`
       : null;
 
@@ -1044,8 +1081,8 @@ export async function listOfficerKycQueue(reviewerUserId: string, sessionId: str
         consentIdentityVerif: d.consentIdentityVerif,
         consentPhoto: d.consentPhoto,
         submittedAt: d.submittedAt?.toISOString() || null,
-        documentPreviewUrl: buildSignedUrl(d.documentObjectKey),
-        photoPreviewUrl: buildSignedUrl(d.photoObjectKey),
+        documentPreviewUrl: buildSignedUrl(d.documentObjectKey, d.submittedAt?.toISOString() || '0'),
+        photoPreviewUrl: buildSignedUrl(d.photoObjectKey, d.submittedAt?.toISOString() || '0'),
       };
     });
   }
@@ -1102,8 +1139,8 @@ export async function listOfficerKycQueue(reviewerUserId: string, sessionId: str
         consentIdentityVerif: d.consentIdentityVerif,
         consentPhoto: d.consentPhoto,
         submittedAt: d.submittedAt,
-        documentPreviewUrl: buildSignedUrl(d.documentObjectKey),
-        photoPreviewUrl: buildSignedUrl(d.photoObjectKey),
+        documentPreviewUrl: buildSignedUrl(d.documentObjectKey, d.submittedAt || '0'),
+        photoPreviewUrl: buildSignedUrl(d.photoObjectKey, d.submittedAt || '0'),
       };
     });
 }
@@ -1248,7 +1285,7 @@ export async function reviewKycApplication(params: {
           tx.encryptedObjectMeta.findUnique({ where: { objectKey: draft.documentObjectKey } }),
           tx.encryptedObjectMeta.findUnique({ where: { objectKey: draft.photoObjectKey } }),
         ]);
-        const unscannedOk = isUnscannedFixtureApprovalAllowed();
+        const unscannedOk = isUnscannedFixtureApprovalAllowed(draft.user.phone || draft.user.email);
         if (
           !docMeta ||
           !photoMeta ||
@@ -1370,7 +1407,7 @@ export async function reviewKycApplication(params: {
     if (!draft.documentObjectKey || !draft.photoObjectKey) throw new PersistentDatabaseError('Required evidence missing.', 400, 'EVIDENCE_MISSING');
     const docMeta = fixture.objects[draft.documentObjectKey];
     const photoMeta = fixture.objects[draft.photoObjectKey];
-    const unscannedOk = isUnscannedFixtureApprovalAllowed();
+    const unscannedOk = isUnscannedFixtureApprovalAllowed(draft.userId);
     if (!docMeta || !photoMeta || ((docMeta.scanStatus !== 'CLEAN' || photoMeta.scanStatus !== 'CLEAN') && !unscannedOk)) {
       throw new PersistentDatabaseError(
         'Quarantined or unscanned evidence cannot be approved without verified malware scan clearance.',

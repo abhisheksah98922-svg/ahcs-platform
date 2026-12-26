@@ -91,18 +91,36 @@ describe('Phase 2 KYC Policy & Compliance', () => {
 });
 
 describe('Phase 2 Storage Security & Fail-Closed Production Guards', () => {
-  it('refuses ALL production uploads even when fake S3/scanner/encryption env vars are populated', () => {
+  it('refuses ALL hosted deployments (production, preview, VERCEL=1) even when fake S3/scanner env vars are populated', () => {
     makeTempFixtureDir();
-    process.env.VERCEL_ENV = 'production';
     process.env.S3_BUCKET = 'fake-bucket';
     process.env.S3_ACCESS_KEY = 'fake-access';
     process.env.S3_SECRET_KEY = 'fake-secret';
     process.env.MALWARE_SCANNER_URL = 'https://scanner.example.invalid';
     process.env.KYC_STORAGE_ENCRYPTION_KEY = 'strong_fake_key_for_prod_block_test_12345';
 
+    process.env.VERCEL_ENV = 'production';
+    expect(() => putEncryptedObject({ buffer: VALID_JPEG, declaredMime: 'image/jpeg', purpose: 'PORTRAIT_PHOTO' })).toThrow(/hosted deployments/i);
+
+    process.env.VERCEL_ENV = 'preview';
+    expect(() => putEncryptedObject({ buffer: VALID_JPEG, declaredMime: 'image/jpeg', purpose: 'PORTRAIT_PHOTO' })).toThrow(/hosted deployments/i);
+
+    delete process.env.VERCEL_ENV;
+    process.env.VERCEL = '1';
+    expect(() => putEncryptedObject({ buffer: VALID_JPEG, declaredMime: 'image/jpeg', purpose: 'PORTRAIT_PHOTO' })).toThrow(/hosted deployments/i);
+  });
+
+  it('enforces allowlisted synthetic identity EVERYWHERE outside unit test harness', () => {
+    makeTempFixtureDir();
+    delete process.env.VERCEL_ENV;
+    delete process.env.VERCEL;
+    const prevNodeEnv = process.env.NODE_ENV;
+    (process.env as any).NODE_ENV = 'production';
+    process.env.AHCS_KYC_FIXTURE_ENABLED = 'true';
     expect(() =>
-      putEncryptedObject({ buffer: VALID_JPEG, declaredMime: 'image/jpeg', purpose: 'PORTRAIT_PHOTO' })
-    ).toThrow(/disabled in production/i);
+      putEncryptedObject({ buffer: VALID_JPEG, declaredMime: 'image/jpeg', purpose: 'PORTRAIT_PHOTO', accountIdentifier: 'real.person@gmail.com' })
+    ).toThrow(/allowlisted synthetic/i);
+    (process.env as any).NODE_ENV = prevNodeEnv;
   });
 
   it('NEVER stamps CLEAN merely because MALWARE_SCANNER_URL env var is set', () => {
@@ -139,10 +157,11 @@ describe('Phase 2 Storage Security & Fail-Closed Production Guards', () => {
     const rawDisk = fs.readFileSync(path.join(dir, `${stored.objectKey}.enc`));
     expect(rawDisk.includes(Buffer.from('SYNTHETIC-SECRET'))).toBe(false);
 
-    const token = createSignedEvidenceToken(stored.objectKey, 'usr_rev_a', 'sess_a', 60);
-    expect(verifySignedEvidenceToken(token, stored.objectKey, 'sess_a')).toEqual({ actorUserId: 'usr_rev_a' });
-    expect(verifySignedEvidenceToken(token, stored.objectKey, 'sess_b')).toBeNull();
-    expect(verifySignedEvidenceToken(token, 'kyc_pht_00000000000000000000000000000000', 'sess_a')).toBeNull();
+    const token = createSignedEvidenceToken(stored.objectKey, 'usr_rev_a', 'sess_a', 60, 'epoch_1');
+    expect(verifySignedEvidenceToken(token, stored.objectKey, 'sess_a', 'epoch_1')).toEqual({ actorUserId: 'usr_rev_a' });
+    expect(verifySignedEvidenceToken(token, stored.objectKey, 'sess_b', 'epoch_1')).toBeNull();
+    expect(verifySignedEvidenceToken(token, stored.objectKey, 'sess_a', 'epoch_2')).toBeNull();
+    expect(verifySignedEvidenceToken(token, 'kyc_pht_00000000000000000000000000000000', 'sess_a', 'epoch_1')).toBeNull();
     expect(getDecryptedObject({ objectKey: stored.objectKey, ivB64: stored.ivB64, authTagB64: stored.authTagB64 }).equals(secretPayload)).toBe(true);
     deleteEncryptedObject(stored.objectKey);
   });

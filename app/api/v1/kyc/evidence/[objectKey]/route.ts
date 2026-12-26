@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/sessions';
 import { isOfficerRole, PersistentDatabaseError } from '@/lib/db/mode';
-import { verifySignedEvidenceToken } from '@/lib/kyc/object-storage';
 import { retrieveAuthorizedEvidence } from '@/lib/kyc/service';
 
 export const dynamic = 'force-dynamic';
@@ -20,26 +19,18 @@ export async function GET(
     }
 
     const objectKey = context.params?.objectKey || '';
-    const sig = request.nextUrl.searchParams.get('sig') || '';
+    const sig = request.nextUrl.searchParams.get('sig') || null;
     const isReviewer = isOfficerRole(auth.user.role);
+    const sessionId = auth.session?.id || auth.user.id;
 
-    if (sig) {
-      // Token is strictly bound to current user + current session; role AND assignment
-      // are ALSO re-verified inside retrieveAuthorizedEvidence on every request.
-      const sessionId = auth.session?.id || auth.user.id;
-      const verified = verifySignedEvidenceToken(sig, objectKey, sessionId);
-      if (!verified || verified.actorUserId !== auth.user.id) {
-        return NextResponse.json(
-          { success: false, error: 'Signed evidence link is invalid, expired, or bound to another session.' },
-          { status: 403 }
-        );
-      }
-    }
-
+    // Signed token is REQUIRED for reviewers and verified against (objectKey, actorUserId,
+    // sessionId, assignmentEpoch) + live role + live assignedReviewerId inside service layer.
     const { buffer, mimeType } = await retrieveAuthorizedEvidence({
       objectKey,
       actorUserId: auth.user.id,
       isReviewer,
+      sessionId,
+      signedToken: sig,
     });
 
     return new NextResponse(new Uint8Array(buffer), {

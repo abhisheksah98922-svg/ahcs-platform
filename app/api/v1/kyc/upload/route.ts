@@ -1,16 +1,33 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/sessions';
 import { PersistentDatabaseError } from '@/lib/db/mode';
-import { ObjectPurpose } from '@/lib/kyc/object-storage';
+import { assertUploadAllowedInEnvironment, ObjectPurpose } from '@/lib/kyc/object-storage';
 import { uploadKycEncryptedFile } from '@/lib/kyc/service';
 
 export const dynamic = 'force-dynamic';
 
+// Strict multipart payload envelope cap (6 MB) checked BEFORE calling request.formData()
+const MAX_REQUEST_BYTES = 6 * 1024 * 1024;
+
 export async function POST(request: Request) {
   try {
+    // 1. Authenticate FIRST
     const auth = await getCurrentUser();
     if (!auth) {
       return NextResponse.json({ success: false, error: 'Authentication required.' }, { status: 401 });
+    }
+
+    // 2. Enforce environment/fixture/allowlist BEFORE reading multipart body!
+    const identifier = auth.user.mobileNumber || auth.user.email || null;
+    assertUploadAllowedInEnvironment(identifier);
+
+    // 3. Enforce Content-Length ceiling BEFORE calling request.formData()
+    const contentLength = Number(request.headers.get('content-length') || '0');
+    if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+      return NextResponse.json(
+        { success: false, error: 'Upload request exceeds maximum allowed size of 6 MB.' },
+        { status: 413 }
+      );
     }
 
     const formData = await request.formData();
@@ -28,14 +45,12 @@ export async function POST(request: Request) {
     }
 
     const blob = file as Blob;
-    const arrayBuffer = await blob.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    const captureSource =
-      formData.get('captureSource') === 'CAMERA' ? 'CAMERA' : 'UPLOAD';
+    const buffer = Buffer.from(await blob.arrayBuffer());
+    const captureSource = formData.get('captureSource') === 'CAMERA' ? 'CAMERA' : 'UPLOAD';
 
     const draft = await uploadKycEncryptedFile({
       userId: auth.user.id,
-      accountIdentifier: auth.user.mobileNumber || auth.user.email || null,
+      accountIdentifier: identifier,
       purpose: purposeRaw as ObjectPurpose,
       buffer,
       declaredMime: blob.type || undefined,
