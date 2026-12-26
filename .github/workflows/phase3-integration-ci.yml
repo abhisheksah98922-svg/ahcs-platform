@@ -88,9 +88,10 @@ jobs:
           echo "KYC_STORAGE_ENCRYPTION_KEY=$KYC" >> "$GITHUB_ENV"
           echo "AHCS_KYC_FIXTURE_DIR=$RUNNER_TEMP/ahcs-kyc-fixtures" >> "$GITHUB_ENV"
 
-      - name: Start isolated real MinIO and ClamAV containers
+      - name: Start isolated real RustFS and ClamAV containers
         run: |
-          docker run -d --name ahcs-ci-minio -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=ahcs_ci_minio -e MINIO_ROOT_PASSWORD=ahcs_ci_minio_password minio/minio:RELEASE.2025-02-03T21-03-04Z server /data
+          docker volume create ahcs-ci-rustfs-data
+          docker run -d --name ahcs-ci-rustfs -p 127.0.0.1:9000:9000 -v ahcs-ci-rustfs-data:/data -e RUSTFS_ACCESS_KEY=AHCSCIACCESS2026 -e RUSTFS_SECRET_KEY=ahcs_ci_rustfs_secret_password -e RUSTFS_ADDRESS=:9000 -e RUSTFS_CONSOLE_ENABLE=false ghcr.io/rustfs/rustfs:1.1.0-glibc@sha256:72ba96d62690e514227acefdf766b54ec6a302d8a6bac4bd45d447ff1a859b4c /data
           docker run -d --name ahcs-ci-clamav -p 127.0.0.1:3310:3310 clamav/clamav:1.4
 
       - name: Install locked dependencies (including dev deps despite NODE_ENV=production)
@@ -122,10 +123,10 @@ jobs:
       - name: Wait for actual test services
         run: |
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null; then break; fi
+            if curl -fsS http://127.0.0.1:9000/health >/dev/null; then break; fi
             sleep 2
           done
-          curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null
+          curl -fsS http://127.0.0.1:9000/health >/dev/null
           python3 - <<'PY'
           import socket, time
           for i in range(120):
@@ -146,8 +147,8 @@ jobs:
         env:
           KYC_S3_ENDPOINT: http://127.0.0.1:9000
           KYC_S3_BUCKET: ahcs-ci-private-kyc
-          KYC_S3_ACCESS_KEY_ID: ahcs_ci_minio
-          KYC_S3_SECRET_ACCESS_KEY: ahcs_ci_minio_password
+          KYC_S3_ACCESS_KEY_ID: AHCSCIACCESS2026
+          KYC_S3_SECRET_ACCESS_KEY: ahcs_ci_rustfs_secret_password
           CLAMAV_HOST: 127.0.0.1
           CLAMAV_PORT: '3310'
         run: node scripts/ci_phase3_integrations.mjs
