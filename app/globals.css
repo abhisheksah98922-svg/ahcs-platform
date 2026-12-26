@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 :root {
+  --font-inter: 'Inter Variable';
   --navy: #0B2342;
   --navy-deep: #07172C;
   --primary: #0B2342;
