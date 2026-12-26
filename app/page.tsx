@@ -39,7 +39,7 @@ const SERVICES = [
     title: 'Diagnostics',
     desc: 'Quality tests and digital reports',
     href: '/services/diagnostics',
-    image: '/images/doctor-consult.jpg',
+    image: '/images/service-diagnostics.jpg',
     icon: FlaskConical,
   },
   {
@@ -53,7 +53,7 @@ const SERVICES = [
     title: 'Home Care',
     desc: 'Care at home for greater comfort',
     href: '/services/home-care',
-    image: '/images/service-elderly-care.jpg',
+    image: '/images/service-home-care.jpg',
     icon: Home,
   },
   {

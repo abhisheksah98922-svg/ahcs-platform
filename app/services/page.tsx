@@ -33,14 +33,14 @@ const SERVICES_GRID = [
     title: 'Home Care',
     desc: 'Professional care at home',
     href: '/services/home-care',
-    image: '/images/service-elderly-care.jpg',
+    image: '/images/service-home-care.jpg',
     icon: Home,
   },
   {
     title: 'Diagnostics',
     desc: 'Accurate and convenient',
     href: '/services/diagnostics',
-    image: '/images/doctor-consult.jpg',
+    image: '/images/service-diagnostics.jpg',
     icon: FlaskConical,
   },
   {

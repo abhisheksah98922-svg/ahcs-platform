@@ -86,8 +86,8 @@ export default function VerifyCardPage() {
             <div className="lg:col-span-6">
               <div className="relative rounded-3xl overflow-hidden border border-white shadow-card aspect-[16/9]">
                 <Image
-                  src="/images/doctor-consult.jpg"
-                  alt="Staff checking AHCS health card status"
+                  src="/images/service-diagnostics.jpg"
+                  alt="Staff verifying AHCS health card status at modern clinic"
                   fill
                   priority
                   sizes="(max-width: 1024px) 100vw, 560px"

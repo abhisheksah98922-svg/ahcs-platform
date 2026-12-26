@@ -172,7 +172,7 @@ function CardFront({
               </div>
               <div className="w-11 h-11 rounded-lg overflow-hidden bg-white p-0.5 shadow-md">
                 {qrDataUrl && !isDemo ? (
-                  <img src={qrDataUrl} alt="Card verification QR" className="w-full h-full object-contain" />
+                  <Image src={qrDataUrl} alt="Card verification QR" width={44} height={44} unoptimized className="w-full h-full object-contain" />
                 ) : (
                   <SampleQrPattern label="" />
                 )}
@@ -293,9 +293,12 @@ function CardFront({
           {/* QR Code */}
           <div className={`shrink-0 ${compact ? 'w-11 h-11' : 'w-14 h-14 sm:w-16 sm:h-16'}`}>
             {qrDataUrl && !isDemo ? (
-              <img
+              <Image
                 src={qrDataUrl}
                 alt="Opaque revocable AHCS card verification QR"
+                width={64}
+                height={64}
+                unoptimized
                 className="w-full h-full object-contain bg-white p-0.5 rounded-md border border-slate-200"
               />
             ) : (
@@ -385,9 +388,12 @@ function CardBack({
         {/* Right QR Code */}
         <div className={`shrink-0 ${compact ? 'w-12 h-12' : 'w-16 h-16 sm:w-[70px] sm:h-[70px]'}`}>
           {qrDataUrl && !isDemo ? (
-            <img
+            <Image
               src={qrDataUrl}
               alt="Verify card QR"
+              width={70}
+              height={70}
+              unoptimized
               className="w-full h-full object-contain bg-white p-0.5 rounded-md border border-slate-200"
             />
           ) : (

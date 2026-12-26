@@ -15,10 +15,10 @@ export const metadata = {
 };
 
 const THUMBS = [
-  { src: '/images/doctor-consult.jpg', alt: 'Clinical consultation and report review' },
+  { src: '/images/service-diagnostics.jpg', alt: 'Clinical lab technician examining sample' },
   { src: '/images/service-mobile-clinic.jpg', alt: 'Mobile screening clinic unit' },
   { src: '/images/service-health-camp.jpg', alt: 'Community screening camp' },
-  { src: '/images/service-elderly-care.jpg', alt: 'Home follow-up care' },
+  { src: '/images/service-home-care.jpg', alt: 'Home health monitoring visit' },
 ];
 
 export default function DiagnosticsServicePage() {
@@ -40,8 +40,8 @@ export default function DiagnosticsServicePage() {
           <div className="lg:col-span-7 space-y-3">
             <div className="relative rounded-2xl overflow-hidden border border-[#DFE7F0] shadow-card bg-white aspect-[16/10]">
               <Image
-                src="/images/doctor-consult.jpg"
-                alt="Diagnostics coordination and clinical review"
+                src="/images/service-diagnostics.jpg"
+                alt="Indian laboratory technician examining diagnostic sample through microscope"
                 fill
                 priority
                 sizes="(max-width: 1024px) 100vw, 650px"
