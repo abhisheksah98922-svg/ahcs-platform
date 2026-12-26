@@ -1,0 +1,153 @@
+name: Phase 3 Storage, Scanner and PostgreSQL CI
+
+on:
+  push:
+    branches:
+      - feature/phase3-production-integrations
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase3-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-e2e:
+    name: PostgreSQL KYC regression plus real local S3 and ClamAV
+    if: github.ref == 'refs/heads/feature/phase3-production-integrations'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ahcs_ci
+          POSTGRES_PASSWORD: ahcs_ci_local_password
+          POSTGRES_DB: ahcs_staging_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ahcs_ci -d ahcs_staging_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+
+    env:
+      NODE_ENV: production
+      AHCS_PERSISTENCE_MODE: postgres
+      AHCS_STAGING_MODE: 'true'
+      DATABASE_URL: postgresql://ahcs_ci:ahcs_ci_local_password@127.0.0.1:5432/ahcs_staging_ci?schema=public
+      DIRECT_URL: postgresql://ahcs_ci:ahcs_ci_local_password@127.0.0.1:5432/ahcs_staging_ci?schema=public
+      AHCS_LIVE_KYC_ENABLED: 'false'
+      AHCS_LIVE_SMS_OTP_ENABLED: 'false'
+      AHCS_LEGAL_RETENTION_APPROVED: 'false'
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3022
+      STAGING_TEST_OTP_ALLOWLIST: '+919000000101,applicant.staging@ahcs.invalid,+919000000901,officer.staging@ahcs.invalid,+919000000902,officer2.staging@ahcs.invalid'
+      AHCS_KYC_FIXTURE_ENABLED: 'true'
+      AHCS_ALLOW_UNSCANNED_FIXTURE_APPROVAL: 'true'
+      MALWARE_SCANNER_URL: ''
+      FAST2SMS_API_KEY: ''
+      TWILIO_ACCOUNT_SID: ''
+      TWILIO_AUTH_TOKEN: ''
+      SMTP_USER: ''
+      SMTP_PASS: ''
+
+    steps:
+      - name: Checkout isolated KYC feature branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install PDF rendering & QR decode tools (poppler-utils, zbar-tools)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends poppler-utils zbar-tools
+
+      - name: Generate ephemeral test-only secrets (never printed)
+        run: |
+          SESS="$(openssl rand -hex 32)"
+          PEPP="$(openssl rand -hex 32)"
+          STG="$(openssl rand -hex 32)"
+          KYC="$(openssl rand -hex 32)"
+          echo "::add-mask::$SESS"
+          echo "::add-mask::$PEPP"
+          echo "::add-mask::$STG"
+          echo "::add-mask::$KYC"
+          echo "SESSION_SECRET=$SESS" >> "$GITHUB_ENV"
+          echo "PEPPER_SECRET=$PEPP" >> "$GITHUB_ENV"
+          echo "STAGING_EPHEMERAL_SECRET=$STG" >> "$GITHUB_ENV"
+          echo "KYC_STORAGE_ENCRYPTION_KEY=$KYC" >> "$GITHUB_ENV"
+          echo "AHCS_KYC_FIXTURE_DIR=$RUNNER_TEMP/ahcs-kyc-fixtures" >> "$GITHUB_ENV"
+
+      - name: Start isolated real MinIO and ClamAV containers
+        run: |
+          docker run -d --name ahcs-ci-minio -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=ahcs_ci_minio -e MINIO_ROOT_PASSWORD=ahcs_ci_minio_password minio/minio:RELEASE.2025-02-03T21-03-04Z server /data
+          docker run -d --name ahcs-ci-clamav -p 127.0.0.1:3310:3310 clamav/clamav:1.4
+
+      - name: Install locked dependencies (including dev deps despite NODE_ENV=production)
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply fresh versioned migrations (baseline + Phase 1 + Phase 2 + Phase 3)
+        run: npx prisma migrate deploy
+
+      - name: Seed synthetic staging DB twice (verify idempotency)
+        run: |
+          node scripts/seed_postgres_staging.mjs
+          node scripts/seed_postgres_staging.mjs
+
+      - name: Typecheck & unit tests
+        run: |
+          npx tsc --noEmit --incremental false
+          env -u NEXT_PUBLIC_APP_URL -u AHCS_ALLOW_UNSCANNED_FIXTURE_APPROVAL NODE_ENV=test npx vitest run
+
+      - name: Build production bundle for staging Postgres E2E
+        run: npx next build
+
+      - name: Run real PostgreSQL KYC HTTP E2E (synthetic evidence only)
+        run: node scripts/ci_kyc_e2e.mjs
+
+
+      - name: Wait for actual test services
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null
+          python3 - <<'PY'
+          import socket, time
+          for i in range(120):
+              try:
+                  with socket.create_connection(('127.0.0.1',3310), timeout=2) as s:
+                      s.sendall(b'zPING\x00')
+                      if b'PONG' in s.recv(64):
+                          print('Local ClamAV ready')
+                          break
+              except OSError:
+                  pass
+              time.sleep(3)
+          else:
+              raise SystemExit('ClamAV did not become ready')
+          PY
+
+      - name: Exercise real isolated S3-compatible object storage and ClamAV
+        env:
+          KYC_S3_ENDPOINT: http://127.0.0.1:9000
+          KYC_S3_BUCKET: ahcs-ci-private-kyc
+          KYC_S3_ACCESS_KEY_ID: ahcs_ci_minio
+          KYC_S3_SECRET_ACCESS_KEY: ahcs_ci_minio_password
+          CLAMAV_HOST: 127.0.0.1
+          CLAMAV_PORT: '3310'
+        run: node scripts/ci_phase3_integrations.mjs
