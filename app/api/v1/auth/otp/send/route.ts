@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requestOtp } from '@/lib/auth/otp';
+import { isStagingMode } from '@/lib/staging';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,13 +27,18 @@ export async function POST(request: Request) {
       );
     }
 
+    const stagingTestMode = isStagingMode();
+
     return NextResponse.json({
       success: true,
-      message: result.channel === 'EMAIL' 
-        ? `Security OTP dispatched to ${result.recipient}. Please check your inbox.`
-        : 'OTP dispatched successfully via SMS.',
+      message: stagingTestMode
+        ? 'STAGING TEST OTP generated below (isolated preview only — disabled in production).'
+        : result.channel === 'EMAIL'
+          ? `Security OTP dispatched to ${result.recipient}. Please check your inbox.`
+          : 'OTP dispatched successfully via SMS.',
       expiresAt: result.expiresAt,
-      devCode: result.devCode,
+      devCode: stagingTestMode ? result.devCode : undefined,
+      stagingTestMode,
       gatewayActive: result.gatewayActive,
       channel: result.channel,
       recipient: result.recipient,

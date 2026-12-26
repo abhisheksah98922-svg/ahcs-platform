@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db/store';
 import { checkRateLimit, RATE_LIMIT_RULES } from '@/lib/security/rate-limiter';
 import { normalizeVerificationInput } from '@/lib/verification/helpers';
+import { isStagingMode } from '@/lib/staging';
 
 export const dynamic = 'force-dynamic';
 
@@ -147,8 +148,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. Local non-production fallback store check (staging / local dev without DATABASE_URL)
-    if (process.env.NODE_ENV !== 'production') {
+    // 2. Local / isolated staging store check (never runs against production seed data)
+    if (process.env.NODE_ENV !== 'production' || isStagingMode()) {
       const qr = db.findQrTokenByRaw(normalized);
       let localCard = qr ? db.findCardById(qr.cardId) : undefined;
       if (!localCard) {

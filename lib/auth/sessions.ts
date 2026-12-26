@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import { db } from '../db/store';
 import { prisma as basePrisma } from '../db/prisma';
+import { isStagingMode, createStagingSignedToken, verifyStagingSignedToken } from '../staging';
 const prisma = basePrisma as any;
 import { UserRecord, UserSessionRecord, Role, AccountRecord, ProfileRecord, ClientIdRecord, CardRecord } from '../db/types';
 
@@ -16,7 +17,12 @@ export function createSessionForUser(userId: string, userAgent?: string, ipAddre
   rawToken: string;
   expiresAt: string;
 } {
-  const rawToken = crypto.randomBytes(32).toString('hex');
+  // In isolated staging preview without PostgreSQL, issue a signed staging token
+  // so every stateless serverless preview function recognizes the synthetic test session.
+  const rawToken =
+    isStagingMode() && !process.env.DATABASE_URL
+      ? createStagingSignedToken(userId, SESSION_TTL_MS)
+      : crypto.randomBytes(32).toString('hex');
   const sessionTokenHash = hashSessionToken(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
 
@@ -49,6 +55,37 @@ export async function getCurrentUser(): Promise<AuthenticatedContext | null> {
 
   const sessionTokenHash = hashSessionToken(rawToken);
   let session = db.findSessionByHash(sessionTokenHash);
+
+  // Isolated staging preview fallback for stateless serverless lambdas
+  if (!session && isStagingMode()) {
+    const stagingUserId = verifyStagingSignedToken(rawToken);
+    if (stagingUserId) {
+      const stagingUser = db.findUserById(stagingUserId);
+      if (stagingUser && stagingUser.status === 'ACTIVE') {
+        const account = db.findAccountByUserId(stagingUser.id);
+        const profile = account ? db.findProfileByAccountId(account.id) : undefined;
+        const clientId = account ? db.findClientIdByAccountId(account.id) : undefined;
+        const card = account ? db.findCardByAccountId(account.id) : undefined;
+        return {
+          user: stagingUser,
+          session: {
+            id: `stg-sess-${stagingUser.id}`,
+            userId: stagingUser.id,
+            sessionTokenHash,
+            ipAddress: null,
+            userAgent: 'Staging Preview Session',
+            expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString(),
+            createdAt: new Date().toISOString(),
+            revokedAt: null,
+          },
+          account,
+          profile,
+          clientId,
+          card,
+        };
+      }
+    }
+  }
 
   // Serverless Cold-Start Fallback: Direct PostgreSQL lookup if not in memory cache
   if (!session) {

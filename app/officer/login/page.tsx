@@ -18,8 +18,8 @@ import {
 
 export default function OfficerLoginPage() {
   const router = useRouter();
-  const [mobileNumber, setMobileNumber] = useState<string>('+919999900001');
-  const [badgeId, setBadgeId] = useState<string>('VO-892');
+  const [mobileNumber, setMobileNumber] = useState<string>('+919000000901');
+  const [badgeId, setBadgeId] = useState<string>('STG-VO-01');
   const [otpCode, setOtpCode] = useState<string>('');
   const [otpSent, setOtpSent] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);

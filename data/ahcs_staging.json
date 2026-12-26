@@ -1,0 +1,194 @@
+{
+  "users": [
+    {
+      "id": "usr-stg-applicant-01",
+      "mobileNumber": "+919000000101",
+      "mobileVerifiedAt": "2026-12-26T06:53:13.023Z",
+      "email": "applicant.staging@ahcs.invalid",
+      "emailVerifiedAt": "2026-12-26T06:53:13.023Z",
+      "role": "PATIENT",
+      "status": "ACTIVE",
+      "authProvider": "HYBRID",
+      "googleSub": null,
+      "createdAt": "2026-12-26T06:53:13.023Z",
+      "updatedAt": "2026-12-26T06:53:13.023Z"
+    },
+    {
+      "id": "usr-stg-officer-01",
+      "mobileNumber": "+919000000901",
+      "mobileVerifiedAt": "2026-12-26T06:53:13.023Z",
+      "email": "officer.staging@ahcs.invalid",
+      "emailVerifiedAt": "2026-12-26T06:53:13.023Z",
+      "role": "VERIFICATION_OFFICER",
+      "status": "ACTIVE",
+      "authProvider": "HYBRID",
+      "googleSub": null,
+      "createdAt": "2026-12-26T06:53:13.023Z",
+      "updatedAt": "2026-12-26T06:53:13.023Z"
+    }
+  ],
+  "sessions": [],
+  "accounts": [
+    {
+      "id": "acc-stg-applicant-01",
+      "userId": "usr-stg-applicant-01",
+      "accountNumber": "STG-ACC-000101",
+      "state": "PENDING_VERIFICATION",
+      "createdAt": "2026-12-26T06:53:13.023Z",
+      "updatedAt": "2026-12-26T06:53:13.023Z"
+    },
+    {
+      "id": "acc-stg-officer-01",
+      "userId": "usr-stg-officer-01",
+      "accountNumber": "STG-ACC-000901",
+      "state": "VERIFIED_ACTIVE",
+      "createdAt": "2026-12-26T06:53:13.023Z",
+      "updatedAt": "2026-12-26T06:53:13.023Z"
+    }
+  ],
+  "profiles": [
+    {
+      "id": "prf-stg-applicant-01",
+      "accountId": "acc-stg-applicant-01",
+      "fullName": "Aarav Staging Applicant (DEMO)",
+      "dateOfBirth": "1992-05-14",
+      "gender": "MALE",
+      "bloodGroup": "O_POS",
+      "bloodGroupSource": "SELF_REPORTED",
+      "addressLine1": "101 Synthetic Test Avenue",
+      "addressLine2": "Staging Sector",
+      "district": "Bengaluru Urban",
+      "stateProvince": "Karnataka",
+      "pinCode": "560001",
+      "emergencyContactName": "Meera Staging Contact (DEMO)",
+      "emergencyContactPhone": "+919000000199",
+      "emergencyContactRel": "Sibling",
+      "photoUrl": null,
+      "createdAt": "2026-12-26T06:53:13.023Z",
+      "updatedAt": "2026-12-26T06:53:13.023Z"
+    }
+  ],
+  "verificationRequests": [
+    {
+      "id": "vreq-stg-0001",
+      "accountId": "acc-stg-applicant-01",
+      "status": "PENDING_REVIEW",
+      "riskFlags": [],
+      "reviewNotes": "Synthetic staging application ready for officer review.",
+      "assignedOfficerId": null,
+      "reviewedAt": null,
+      "createdAt": "2026-12-26T06:53:13.023Z",
+      "updatedAt": "2026-12-26T06:53:13.023Z"
+    }
+  ],
+  "verificationDocuments": [
+    {
+      "id": "vdoc-stg-0001",
+      "verificationRequestId": "vreq-stg-0001",
+      "accountId": "acc-stg-applicant-01",
+      "docType": "OTHER",
+      "docNumberMasked": "STG-XXXX-0101",
+      "docNumberHash": "2f91fa689a17963f473371cd62756926cfafbe750cafe00d948977065bc46f46",
+      "filePath": "synthetic://staging-only-no-real-document",
+      "fileMimeType": "application/pdf",
+      "fileSizeBytes": 1024,
+      "createdAt": "2026-12-26T06:53:13.023Z"
+    }
+  ],
+  "clientIds": [],
+  "cards": [],
+  "qrTokens": [],
+  "emergencyProfiles": [],
+  "auditLogs": [
+    {
+      "id": "aud-stg-init",
+      "actorId": "system",
+      "actorRole": "SYSTEM",
+      "action": "STAGING_SEED_INITIALIZED",
+      "targetResource": "STAGING_DATABASE",
+      "targetId": "ahcs_staging",
+      "ipAddress": "127.0.0.1",
+      "userAgent": "create_staging_seed.js",
+      "metadata": {
+        "isolated": true,
+        "syntheticOnly": true
+      },
+      "createdAt": "2026-12-26T06:53:13.023Z"
+    }
+  ],
+  "providers": [
+    {
+      "id": "PRV-STG-001",
+      "name": "[STAGING DEMO] Sample City Clinic",
+      "category": "CLINIC",
+      "registrationNumber": "STG-CLN-0001",
+      "medicalCouncil": "SYNTHETIC-TEST",
+      "address": "10 Test Road",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "pinCode": "560001",
+      "phone": "0000000000",
+      "email": "clinic.staging@ahcs.invalid",
+      "services": [
+        "General Consultation"
+      ],
+      "partnerTier": "STANDARD",
+      "operatingHours": "09:00 AM - 06:00 PM",
+      "status": "VERIFIED",
+      "verifiedAt": "2026-12-26T06:53:13.023Z",
+      "verifiedByOfficerId": "usr-stg-officer-01",
+      "createdAt": "2026-12-26T06:53:13.023Z",
+      "updatedAt": "2026-12-26T06:53:13.023Z"
+    },
+    {
+      "id": "PRV-STG-002",
+      "name": "[STAGING DEMO] Sample Diagnostics Centre",
+      "category": "LAB",
+      "registrationNumber": "STG-LAB-0002",
+      "medicalCouncil": "SYNTHETIC-TEST",
+      "address": "20 Test Avenue",
+      "city": "Mumbai",
+      "state": "Maharashtra",
+      "pinCode": "400001",
+      "phone": "0000000000",
+      "email": "lab.staging@ahcs.invalid",
+      "services": [
+        "Sample Testing"
+      ],
+      "partnerTier": "STANDARD",
+      "operatingHours": "08:00 AM - 05:00 PM",
+      "status": "VERIFIED",
+      "verifiedAt": "2026-12-26T06:53:13.023Z",
+      "verifiedByOfficerId": "usr-stg-officer-01",
+      "createdAt": "2026-12-26T06:53:13.023Z",
+      "updatedAt": "2026-12-26T06:53:13.023Z"
+    }
+  ],
+  "medicalRecords": [],
+  "consents": [],
+  "paymentOrders": [],
+  "organizations": [],
+  "corporateSponsorships": [],
+  "appointments": [],
+  "familyMembers": [],
+  "vaultDocuments": [],
+  "medicationSchedules": [],
+  "labOrders": [],
+  "notifications": [
+    {
+      "id": "ntf-stg-0001",
+      "userId": "usr-stg-applicant-01",
+      "title": "Staging Application Submitted",
+      "message": "Your synthetic staging application (vreq-stg-0001) is pending review by Verification Officer.",
+      "category": "SYSTEM",
+      "channel": "IN_APP",
+      "isRead": false,
+      "createdAt": "2026-12-26T06:53:13.023Z"
+    }
+  ],
+  "cardDeliveries": [],
+  "benefitRules": [],
+  "claims": [],
+  "fraudAlerts": [],
+  "apiKeys": []
+}

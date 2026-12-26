@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { prisma as basePrisma } from './prisma';
+import { isStagingMode } from '../staging';
 const prisma = basePrisma as any;
 import {
   UserRecord,
@@ -74,10 +75,20 @@ interface DatabaseSchema {
 }
 
 const isServerlessEnv = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT);
-const SEED_FILE = path.join(process.cwd(), 'data', 'ahcs_production.json');
-const DATA_DIR = isServerlessEnv ? path.join('/tmp', 'ahcs_data') : path.join(process.cwd(), 'data');
-const DB_FILE = path.join(DATA_DIR, 'ahcs_production.json');
-const LOCK_FILE = path.join(DATA_DIR, 'ahcs.lock');
+const isIsolatedStaging = isStagingMode();
+const SEED_FILE = path.join(
+  process.cwd(),
+  'data',
+  isIsolatedStaging ? 'ahcs_staging.json' : 'ahcs_production.json'
+);
+const DATA_DIR = isServerlessEnv
+  ? path.join('/tmp', isIsolatedStaging ? 'ahcs_staging_data' : 'ahcs_data')
+  : path.join(process.cwd(), 'data');
+const DB_FILE = path.join(
+  DATA_DIR,
+  isIsolatedStaging ? 'ahcs_staging.json' : 'ahcs_production.json'
+);
+const LOCK_FILE = path.join(DATA_DIR, isIsolatedStaging ? 'ahcs_staging.lock' : 'ahcs.lock');
 
 class PersistentDataStore {
   private data: DatabaseSchema;

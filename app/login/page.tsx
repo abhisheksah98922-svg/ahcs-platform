@@ -23,6 +23,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [stagingCode, setStagingCode] = useState('');
   const [googleNotice, setGoogleNotice] = useState(false);
 
   const handleSendOtp = async (e: React.FormEvent) => {
@@ -47,6 +48,12 @@ export default function LoginPage() {
       } else {
         setStep('VERIFY');
         setNotice(data.message || 'Verification code sent. Please check your device.');
+        if (data.stagingTestMode && data.devCode) {
+          setStagingCode(data.devCode);
+          setOtp(data.devCode);
+        } else {
+          setStagingCode('');
+        }
       }
     } catch {
       setError('Network error while requesting verification code.');
@@ -147,7 +154,14 @@ export default function LoginPage() {
           {notice && (
             <div className="p-3 rounded-xl bg-[#E6F7F2] border border-[#BEE9DC] text-xs text-[#0B2342] flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-[#00B38F] shrink-0 mt-0.5" />
-              <span>{notice}</span>
+              <div className="space-y-1">
+                <span>{notice}</span>
+                {stagingCode && (
+                  <div className="font-mono font-bold text-[#0B2342] bg-amber-100 border border-amber-300 px-2 py-0.5 rounded inline-block">
+                    STAGING TEST OTP: {stagingCode}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

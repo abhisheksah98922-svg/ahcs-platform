@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db/store';
 import { ProviderCategory } from '@/lib/db/types';
 import { deduplicateProviders } from '@/lib/verification/helpers';
+import { isStagingMode } from '@/lib/staging';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +23,7 @@ export async function GET(request: NextRequest) {
     if (
       process.env.NODE_ENV === 'production' &&
       !process.env.DATABASE_URL &&
+      !isStagingMode() &&
       process.env.ALLOW_DEMO_DIRECTORY !== 'true' &&
       status === 'VERIFIED'
     ) {

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { db } from '../db/store';
+import { isStagingMode, deriveStagingTestOtp } from '../staging';
 
 export interface SmsProviderInterface {
   sendOtp(mobile: string, code: string): Promise<{ success: boolean; messageId?: string; error?: string }>;
@@ -183,8 +184,14 @@ export async function requestOtp(identifier: string, email?: string): Promise<{
     };
   }
 
+  const stagingActive = isStagingMode();
+
   // Generate 6-digit cryptographically secure OTP
-  const rawCode = Math.floor(100000 + crypto.randomInt(900000)).toString();
+  // In isolated staging/preview mode only, use time-windowed HMAC test OTP so
+  // stateless serverless preview lambdas can verify without external SMS/email secrets.
+  const rawCode = stagingActive
+    ? deriveStagingTestOtp(lookupKey)
+    : Math.floor(100000 + crypto.randomInt(900000)).toString();
   const codeHash = hashOtp(rawCode);
 
   otpStore.set(lookupKey, {
@@ -246,9 +253,8 @@ export async function requestOtp(identifier: string, email?: string): Promise<{
   const hasLiveSmsGateway = Boolean(process.env.FAST2SMS_API_KEY || process.env.TWILIO_ACCOUNT_SID);
   const isGatewayActive = emailDispatched || hasLiveSmsGateway;
 
-  const isTestEnv = process.env.NODE_ENV === 'test';
   const allowTestOtp = process.env.ALLOW_TEST_OTP === 'true';
-  const shouldExposeDevCode = !isGatewayActive && process.env.NODE_ENV !== 'production' && allowTestOtp;
+  const shouldExposeDevCode = stagingActive || (!isGatewayActive && process.env.NODE_ENV !== 'production' && allowTestOtp);
 
   return {
     success: true,
@@ -267,6 +273,14 @@ export function verifyOtp(identifier: string, enteredCode: string): {
 } {
   const isEmail = identifier.includes('@');
   const cleanKey = isEmail ? identifier.trim().toLowerCase() : identifier.replace(/[^0-9+]/g, '');
+
+  // Isolated staging/preview mode ONLY (strictly disabled on production VERCEL_ENV === 'production')
+  if (isStagingMode()) {
+    const expected = deriveStagingTestOtp(cleanKey);
+    if (enteredCode.trim() === expected) {
+      return { success: true, email: isEmail ? cleanKey : undefined };
+    }
+  }
 
   // Absolute Rule 10: NO MASTER OTP IN PRODUCTION.
   // Test bypass ONLY executes when NODE_ENV === 'test' AND ALLOW_TEST_OTP === 'true'.
