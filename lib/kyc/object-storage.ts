@@ -2,10 +2,23 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import {
+  isDedicatedStorageKeyConfigured,
+  isHostedDeployment,
+  isLiveKycEnabled,
+} from '@/lib/config/capabilities';
 import { isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
 import { isStagingMode, isStagingTestOtpAllowed } from '@/lib/staging';
+import {
+  buildEncryptionAad,
+  computeAadHash,
+  decryptWithMetadataAad,
+  encryptWithMetadataAad,
+  S3AadContext,
+} from './s3-storage';
 
 export type ObjectPurpose = 'IDENTITY_DOC' | 'PORTRAIT_PHOTO';
+export type StorageBackendMode = 'S3_PRIVATE' | 'LOCAL_FIXTURE';
 
 export const MAX_UPLOAD_BYTES: Record<ObjectPurpose, number> = {
   PORTRAIT_PHOTO: 2 * 1024 * 1024, // 2 MB
@@ -27,26 +40,39 @@ function isWeakSecret(secret: string): boolean {
   );
 }
 
-function getEncryptionKeyBuffer(): Buffer {
-  const raw =
-    process.env.KYC_STORAGE_ENCRYPTION_KEY?.trim() ||
-    process.env.PEPPER_SECRET?.trim() ||
-    process.env.SESSION_SECRET?.trim() ||
-    '';
+/**
+ * Returns the 256-bit AES-GCM key.
+ * - Live/S3/Production requires a dedicated `KYC_STORAGE_ENCRYPTION_KEY` (>= 32 chars).
+ * - Local/CI synthetic fixture may derive from `KYC_STORAGE_ENCRYPTION_KEY`, `PEPPER_SECRET`,
+ *   `SESSION_SECRET`, or `STAGING_EPHEMERAL_SECRET`.
+ */
+export function getEncryptionKeyBuffer(requireDedicatedKey = false): Buffer {
+  const dedicated = process.env.KYC_STORAGE_ENCRYPTION_KEY?.trim() || '';
+  if (dedicated.length >= 32 && !isWeakSecret(dedicated)) {
+    return crypto.createHash('sha256').update(`kyc-obj-aes:${dedicated}`).digest();
+  }
 
+  if (requireDedicatedKey || process.env.VERCEL_ENV === 'production') {
+    throw new PersistentDatabaseError(
+      'Dedicated KYC_STORAGE_ENCRYPTION_KEY (min 32 chars) is required for private object encryption.',
+      503,
+      'STORAGE_KEY_MISSING'
+    );
+  }
+
+  const raw = dedicated || process.env.PEPPER_SECRET?.trim() || process.env.SESSION_SECRET?.trim() || '';
   if (raw.length >= 16 && !isWeakSecret(raw)) {
     return crypto.createHash('sha256').update(`kyc-obj-aes:${raw}`).digest();
   }
 
-  const isProd = process.env.VERCEL_ENV === 'production';
-  if (!isProd && isStagingMode()) {
+  if (isStagingMode()) {
     const stg = process.env.STAGING_EPHEMERAL_SECRET?.trim() || '';
     if (stg.length >= 16 && !isWeakSecret(stg)) {
       return crypto.createHash('sha256').update(`kyc-obj-aes:${stg}`).digest();
     }
   }
 
-  if (isPersistentDbMode() || isProd) {
+  if (isPersistentDbMode()) {
     throw new PersistentDatabaseError(
       'Private encrypted storage key is not configured.',
       503,
@@ -162,36 +188,36 @@ export function getSafeFixtureStoreDir(): string {
   return target;
 }
 
-function isHostedDeployment(): boolean {
-  return (
-    process.env.VERCEL_ENV === 'production' ||
-    process.env.VERCEL_ENV === 'preview' ||
-    Boolean(process.env.VERCEL)
-  );
-}
-
 /**
- * Strictly refuses ALL hosted deployments (production, preview, ANY Vercel deployment)
- * for local encrypted fixture storage — even if S3 or scanner env vars are populated —
- * because real S3 SDK + malware scanner integrations are NOT yet implemented.
+ * Determines whether uploads are permitted in this environment and WHICH backend to use.
  *
- * Local encrypted fixture mode is allowed ONLY when:
- *  - NOT a hosted deployment (`!VERCEL && VERCEL_ENV !== 'production' && VERCEL_ENV !== 'preview'`)
- *  - explicit opt-in (`AHCS_KYC_FIXTURE_ENABLED === 'true'` OR `NODE_ENV === 'test'`)
- *  - safe directory outside repo/`public/`
- *  - allowlisted synthetic account identifier when running outside unit test harness
+ * 1. If `isLiveKycEnabled()` is true (DEFAULT OFF — requires explicit flag, legal retention
+ *    approval, PostgreSQL, dedicated 32+ char encryption key, private TLS S3, AND private ClamAV),
+ *    returns `'S3_PRIVATE'`.
+ * 2. Otherwise, ALL hosted deployments (Vercel production AND preview) FAIL CLOSED with HTTP 503.
+ * 3. Non-hosted local/CI synthetic fixture mode (`'LOCAL_FIXTURE'`) requires explicit opt-in
+ *    and allowlisted synthetic account identifiers.
  */
-export function assertUploadAllowedInEnvironment(accountIdentifier?: string | null): 'LOCAL_FIXTURE' {
-  // 1. UNCONDITIONAL HOSTED DEPLOYMENT BLOCK — zero local fixture on Vercel prod OR preview!
+export function assertUploadAllowedInEnvironment(accountIdentifier?: string | null): StorageBackendMode {
+  if (isLiveKycEnabled()) {
+    if (!isDedicatedStorageKeyConfigured()) {
+      throw new PersistentDatabaseError(
+        'Dedicated KYC_STORAGE_ENCRYPTION_KEY is required for private S3 storage.',
+        503,
+        'STORAGE_KEY_MISSING'
+      );
+    }
+    return 'S3_PRIVATE';
+  }
+
   if (isHostedDeployment()) {
     throw new PersistentDatabaseError(
-      'Private encrypted KYC uploads are disabled on hosted deployments until real private object storage and malware scanner integrations are implemented and verified.',
+      'Live KYC uploads are disabled on hosted deployments (fail-closed) until private S3 storage, private ClamAV scanning, legal retention approval, and AHCS_LIVE_KYC_ENABLED=true are configured.',
       503,
       'PRIVATE_STORAGE_NOT_IMPLEMENTED'
     );
   }
 
-  // 2. Require explicit local/CI synthetic fixture opt-in
   const fixtureOptIn =
     process.env.AHCS_KYC_FIXTURE_ENABLED === 'true' ||
     process.env.NODE_ENV === 'test';
@@ -203,7 +229,6 @@ export function assertUploadAllowedInEnvironment(accountIdentifier?: string | nu
     );
   }
 
-  // 3. Apply allowlisted synthetic identity restriction EVERYWHERE outside raw unit tests
   if (process.env.NODE_ENV !== 'test') {
     if (!accountIdentifier || !isStagingTestOtpAllowed(accountIdentifier)) {
       throw new PersistentDatabaseError(
@@ -212,7 +237,11 @@ export function assertUploadAllowedInEnvironment(accountIdentifier?: string | nu
         'NON_ALLOWLISTED_ACCOUNT'
       );
     }
-  } else if (accountIdentifier && !accountIdentifier.startsWith('usr_') && !isStagingTestOtpAllowed(accountIdentifier)) {
+  } else if (
+    accountIdentifier &&
+    !accountIdentifier.startsWith('usr_') &&
+    !isStagingTestOtpAllowed(accountIdentifier)
+  ) {
     throw new PersistentDatabaseError(
       'Synthetic KYC fixture uploads are restricted to allowlisted synthetic test accounts only.',
       403,
@@ -220,14 +249,14 @@ export function assertUploadAllowedInEnvironment(accountIdentifier?: string | nu
     );
   }
 
-  // 4. Validate safe directory outside repo/public and strong key when persistent
   getSafeFixtureStoreDir();
-  getEncryptionKeyBuffer();
+  getEncryptionKeyBuffer(false);
   return 'LOCAL_FIXTURE';
 }
 
 export function isUnscannedFixtureApprovalAllowed(applicantIdentifier?: string | null): boolean {
   if (isHostedDeployment()) return false;
+  if (isLiveKycEnabled()) return false;
   const optedIn =
     process.env.AHCS_ALLOW_UNSCANNED_FIXTURE_APPROVAL === 'true' ||
     process.env.NODE_ENV === 'test';
@@ -246,7 +275,7 @@ export interface StoredEncryptedObject {
   ivB64: string;
   authTagB64: string;
   encryptionScheme: 'AES-256-GCM';
-  /** ALWAYS unscanned/quarantined until a real scanner verdict integration exists! */
+  encryptionAadHash: string | null;
   scanStatus: 'PENDING_SCANNER_UNCONFIGURED';
   storageAdapter: 'local_isolated_encrypted_fixture';
 }
@@ -261,16 +290,46 @@ export function putEncryptedObject(params: {
   declaredMime?: string;
   purpose: ObjectPurpose;
   accountIdentifier?: string | null;
+  ownerUserId?: string;
+  evidenceVersion?: number;
 }): StoredEncryptedObject {
   assertUploadAllowedInEnvironment(params.accountIdentifier);
   const validated = validateUploadBuffer(params);
-  const key = getEncryptionKeyBuffer();
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([cipher.update(params.buffer), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-
+  const key = getEncryptionKeyBuffer(false);
   const objectKey = generateOpaqueObjectKey(params.purpose);
+  const version = params.evidenceVersion ?? 1;
+
+  let ciphertext: Buffer;
+  let ivB64: string;
+  let authTagB64: string;
+  let encryptionAadHash: string | null = null;
+
+  if (params.ownerUserId) {
+    const aadContext: S3AadContext = {
+      objectKey,
+      ownerUserId: params.ownerUserId,
+      purpose: params.purpose,
+      sha256Hex: validated.sha256Hex,
+      evidenceVersion: version,
+      mimeType: validated.mimeType,
+    };
+    const enc = encryptWithMetadataAad({
+      plaintext: params.buffer,
+      key,
+      aadContext,
+    });
+    ciphertext = enc.ciphertext;
+    ivB64 = enc.ivB64;
+    authTagB64 = enc.authTagB64;
+    encryptionAadHash = enc.aadHash;
+  } else {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    ciphertext = Buffer.concat([cipher.update(params.buffer), cipher.final()]);
+    ivB64 = iv.toString('base64url');
+    authTagB64 = cipher.getAuthTag().toString('base64url');
+  }
+
   const dir = getSafeFixtureStoreDir();
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${objectKey}.enc`), ciphertext);
@@ -280,9 +339,10 @@ export function putEncryptedObject(params: {
     mimeType: validated.mimeType,
     sizeBytes: validated.sizeBytes,
     sha256Hex: validated.sha256Hex,
-    ivB64: iv.toString('base64url'),
-    authTagB64: authTag.toString('base64url'),
+    ivB64,
+    authTagB64,
     encryptionScheme: 'AES-256-GCM',
+    encryptionAadHash,
     // NEVER stamp CLEAN based on env var existence alone!
     scanStatus: 'PENDING_SCANNER_UNCONFIGURED',
     storageAdapter: 'local_isolated_encrypted_fixture',
@@ -293,10 +353,11 @@ export function getDecryptedObject(params: {
   objectKey: string;
   ivB64: string;
   authTagB64: string;
+  aadContext?: S3AadContext;
 }): Buffer {
   if (isHostedDeployment()) {
     throw new PersistentDatabaseError(
-      'Private KYC evidence retrieval is disabled on hosted deployments until real storage integration exists.',
+      'Private KYC local fixture retrieval is disabled on hosted deployments.',
       503,
       'PRIVATE_STORAGE_NOT_IMPLEMENTED'
     );
@@ -304,12 +365,21 @@ export function getDecryptedObject(params: {
   if (!/^kyc_(doc|pht)_[a-f0-9]{32}$/.test(params.objectKey)) {
     throw new PersistentDatabaseError('Invalid object key.', 400, 'INVALID_OBJECT_KEY');
   }
-  const key = getEncryptionKeyBuffer();
+  const key = getEncryptionKeyBuffer(false);
   const filePath = path.join(getSafeFixtureStoreDir(), `${params.objectKey}.enc`);
   if (!fs.existsSync(filePath)) {
     throw new PersistentDatabaseError('Encrypted evidence object not found.', 404, 'OBJECT_NOT_FOUND');
   }
   const ciphertext = fs.readFileSync(filePath);
+  if (params.aadContext) {
+    return decryptWithMetadataAad({
+      ciphertext,
+      key,
+      ivB64: params.ivB64,
+      authTagB64: params.authTagB64,
+      aadContext: params.aadContext,
+    });
+  }
   const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(params.ivB64, 'base64url'));
   decipher.setAuthTag(Buffer.from(params.authTagB64, 'base64url'));
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
@@ -325,12 +395,8 @@ export function deleteEncryptedObject(objectKey: string): void {
   }
 }
 
-/**
- * Short-lived HMAC-signed retrieval token bound to:
- *   (objectKey, actorUserId, sessionId, bindingTag [assignment/submission epoch], exp).
- * Default TTL: 120 seconds. Resubmission changes `bindingTag` and clears assignment,
- * immediately invalidating all prior signed tokens!
- */
+export { buildEncryptionAad, computeAadHash };
+
 export function createSignedEvidenceToken(
   objectKey: string,
   actorUserId: string,
@@ -338,7 +404,7 @@ export function createSignedEvidenceToken(
   ttlSeconds = 120,
   bindingTag = 'v1'
 ): string {
-  const key = getEncryptionKeyBuffer();
+  const key = getEncryptionKeyBuffer(false);
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
   const sessHash = crypto.createHash('sha256').update(`${sessionId}:${bindingTag}`).digest('base64url').slice(0, 16);
   const payload = `${objectKey}.${actorUserId}.${sessHash}.${exp}`;
@@ -368,7 +434,7 @@ export function verifySignedEvidenceToken(
     const exp = Number(expStr);
     if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return null;
 
-    const key = getEncryptionKeyBuffer();
+    const key = getEncryptionKeyBuffer(false);
     const expectedSig = crypto
       .createHmac('sha256', key)
       .update(`${objectKey}.${actorUserId}.${sessHash}.${expStr}`)

@@ -19,15 +19,32 @@ import {
   validateIdentityDocumentInput,
 } from './policy';
 import {
+  assertUploadAllowedInEnvironment,
   createSignedEvidenceToken,
   deleteEncryptedObject,
+  generateOpaqueObjectKey,
   getDecryptedObject,
+  getEncryptionKeyBuffer,
   getSafeFixtureStoreDir,
   isUnscannedFixtureApprovalAllowed,
   ObjectPurpose,
   putEncryptedObject,
+  validateUploadBuffer,
   verifySignedEvidenceToken,
 } from './object-storage';
+import {
+  getEvidenceRetentionDays,
+  isLiveKycEnabled,
+} from '@/lib/config/capabilities';
+import {
+  isEvidenceScanVerifiedClean,
+  scanBufferWithClamav,
+} from './clamav-scanner';
+import {
+  deleteS3Object,
+  getS3DecryptedObject,
+  putS3EncryptedObject,
+} from './s3-storage';
 
 export interface KycDraftView {
   userId: string;
@@ -79,6 +96,8 @@ interface LocalObjectMeta {
   sha256Hex: string;
   ivB64: string;
   authTagB64: string;
+  evidenceVersion?: number;
+  encryptionAadHash?: string | null;
   scanStatus: 'PENDING_SCANNER_UNCONFIGURED' | 'CLEAN';
   createdAt: string;
 }
@@ -642,12 +661,161 @@ export async function uploadKycEncryptedFile(params: {
     );
   }
 
-  // 2. Encrypt & validate binary magic bytes (refuses production unconditionally!)
+  // 2. Determine storage backend (strictly S3_PRIVATE when live KYC gate is ON;
+  //    LOCAL_FIXTURE only in isolated non-hosted local/CI; otherwise HTTP 503 fail-closed)
+  const backendMode = assertUploadAllowedInEnvironment(params.accountIdentifier);
+  const nextEvidenceVersion =
+    (params.purpose === 'IDENTITY_DOC' ? currentDraft.documentObjectKey : currentDraft.photoObjectKey)
+      ? 2
+      : 1;
+
+  if (backendMode === 'S3_PRIVATE') {
+    const validated = validateUploadBuffer({
+      buffer: params.buffer,
+      declaredMime: params.declaredMime,
+      purpose: params.purpose,
+    });
+    const objectKey = generateOpaqueObjectKey(params.purpose);
+    const key = getEncryptionKeyBuffer(true);
+
+    // 2a. Mandatory private ClamAV scan bound to SHA-256 + evidenceVersion
+    const scanResult = await scanBufferWithClamav({
+      buffer: params.buffer,
+      expectedSha256Hex: validated.sha256Hex,
+      evidenceVersion: nextEvidenceVersion,
+    });
+
+    if (scanResult.status === 'REJECTED') {
+      if (isPersistentDbMode()) {
+        await prisma.auditLog.create({
+          data: {
+            actorId: params.userId,
+            action: 'KYC_UPLOAD_MALWARE_REJECTED',
+            entityType: 'EncryptedObjectMeta',
+            entityId: objectKey,
+            metadata: {
+              purpose: params.purpose,
+              engine: scanResult.engine,
+              verdictDetail: scanResult.verdictDetail,
+              evidenceVersion: nextEvidenceVersion,
+            },
+          },
+        });
+      }
+      throw new PersistentDatabaseError(
+        'Uploaded file failed security screening and was rejected.',
+        422,
+        'MALWARE_DETECTED'
+      );
+    }
+
+    // 2b. Encrypt with dedicated key + metadata-bound AAD and write to private S3 bucket
+    const s3Stored = await putS3EncryptedObject({
+      objectKey,
+      plaintext: params.buffer,
+      key,
+      aadContext: {
+        objectKey,
+        ownerUserId: params.userId,
+        purpose: params.purpose,
+        sha256Hex: validated.sha256Hex,
+        evidenceVersion: nextEvidenceVersion,
+        mimeType: validated.mimeType,
+      },
+    });
+
+    const retentionUntil = new Date(Date.now() + getEvidenceRetentionDays() * 24 * 60 * 60 * 1000);
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.encryptedObjectMeta.create({
+          data: {
+            ownerUserId: params.userId,
+            objectKey,
+            purpose: params.purpose,
+            mimeType: validated.mimeType,
+            sizeBytes: validated.sizeBytes,
+            sha256Hex: validated.sha256Hex,
+            ivB64: s3Stored.ivB64,
+            authTagB64: s3Stored.authTagB64,
+            encryptionScheme: 'AES-256-GCM',
+            evidenceVersion: nextEvidenceVersion,
+            storageBackend: 'S3_PRIVATE',
+            encryptionAadHash: s3Stored.aadHash,
+            scanStatus: scanResult.status as MalwareScanStatus,
+            scanEngine: scanResult.engine,
+            scanSignatureVersion: scanResult.signatureVersion,
+            scanSha256Bound: scanResult.sha256Bound,
+            scanEvidenceVersion: scanResult.evidenceVersion,
+            scanVerdictDetail: scanResult.verdictDetail,
+            scannedAt: new Date(scanResult.scannedAt),
+            quarantinedAt: scanResult.status === 'QUARANTINED' ? new Date() : null,
+            retentionUntil,
+          },
+        });
+
+        // Do NOT attach quarantined objects to draft for reviewer access
+        if (scanResult.status === 'CLEAN') {
+          await tx.kycEnrollmentDraft.update({
+            where: { userId: params.userId },
+            data:
+              params.purpose === 'IDENTITY_DOC'
+                ? {
+                    documentObjectKey: objectKey,
+                    stage: 'PHOTO_PENDING',
+                    lastStepCompleted: Math.max(currentDraft.lastStepCompleted, 3),
+                  }
+                : {
+                    photoObjectKey: objectKey,
+                    photoCaptureSource: params.captureSource || 'UPLOAD',
+                    livenessVerified: false,
+                    lastStepCompleted: Math.max(currentDraft.lastStepCompleted, 4),
+                  },
+          });
+        }
+
+        await tx.auditLog.create({
+          data: {
+            actorId: params.userId,
+            action: params.purpose === 'IDENTITY_DOC' ? 'KYC_DOC_UPLOADED_S3' : 'KYC_PHOTO_UPLOADED_S3',
+            entityType: 'EncryptedObjectMeta',
+            entityId: objectKey,
+            metadata: {
+              purpose: params.purpose,
+              mimeType: validated.mimeType,
+              sizeBytes: validated.sizeBytes,
+              storageBackend: 'S3_PRIVATE',
+              scanStatus: scanResult.status,
+              scanEngine: scanResult.engine,
+              evidenceVersion: nextEvidenceVersion,
+            },
+          },
+        });
+      });
+    } catch (err) {
+      await deleteS3Object(objectKey);
+      throw err;
+    }
+
+    if (scanResult.status !== 'CLEAN') {
+      throw new PersistentDatabaseError(
+        'Uploaded evidence has been quarantined because security scanning could not verify it as clean.',
+        503,
+        'EVIDENCE_QUARANTINED_SCANNER_UNAVAILABLE'
+      );
+    }
+
+    return getKycDraftForUser(params.userId);
+  }
+
+  // 3. Isolated local/CI synthetic fixture mode (metadata-bound AAD enabled, still unscanned!)
   const stored = putEncryptedObject({
     buffer: params.buffer,
     declaredMime: params.declaredMime,
     purpose: params.purpose,
     accountIdentifier: params.accountIdentifier,
+    ownerUserId: params.userId,
+    evidenceVersion: nextEvidenceVersion,
   });
 
   if (isPersistentDbMode()) {
@@ -664,6 +832,9 @@ export async function uploadKycEncryptedFile(params: {
             ivB64: stored.ivB64,
             authTagB64: stored.authTagB64,
             encryptionScheme: stored.encryptionScheme,
+            evidenceVersion: nextEvidenceVersion,
+            storageBackend: 'LOCAL_FIXTURE',
+            encryptionAadHash: stored.encryptionAadHash,
             scanStatus: stored.scanStatus as MalwareScanStatus,
           },
         });
@@ -720,6 +891,8 @@ export async function uploadKycEncryptedFile(params: {
     sha256Hex: stored.sha256Hex,
     ivB64: stored.ivB64,
     authTagB64: stored.authTagB64,
+    evidenceVersion: nextEvidenceVersion,
+    encryptionAadHash: stored.encryptionAadHash,
     scanStatus: stored.scanStatus,
     createdAt: new Date().toISOString(),
   };
@@ -755,9 +928,9 @@ export async function saveKycConsentAndSubmit(params: {
   ipAddress?: string | null;
   userAgent?: string | null;
 }): Promise<KycDraftView> {
-  if (process.env.VERCEL_ENV === 'production') {
+  if (process.env.VERCEL_ENV === 'production' && !isLiveKycEnabled()) {
     throw new PersistentDatabaseError(
-      'KYC submission is disabled in production until private storage, malware scanning, and live OTP integrations are active.',
+      'KYC submission is disabled in production until private S3 storage, private ClamAV scanning, legal retention approval, and live SMS OTP are enabled.',
       503,
       'KYC_SUBMISSION_DISABLED_PROD'
     );
@@ -912,9 +1085,14 @@ export async function retrieveAuthorizedEvidence(params: {
   sessionId?: string;
   signedToken?: string | null;
 }): Promise<{ buffer: Buffer; mimeType: string }> {
-  if (process.env.VERCEL_ENV === 'production' || process.env.VERCEL_ENV === 'preview' || Boolean(process.env.VERCEL)) {
+  const hosted =
+    process.env.VERCEL_ENV === 'production' ||
+    process.env.VERCEL_ENV === 'preview' ||
+    Boolean(process.env.VERCEL);
+
+  if (hosted && !isLiveKycEnabled()) {
     throw new PersistentDatabaseError(
-      'Private KYC evidence retrieval is disabled on hosted deployments.',
+      'Private KYC evidence retrieval is disabled on hosted deployments until live KYC prerequisites and feature flag are enabled.',
       503,
       'PRIVATE_STORAGE_NOT_IMPLEMENTED'
     );
@@ -928,6 +1106,16 @@ export async function retrieveAuthorizedEvidence(params: {
     if (!isOwner) {
       if (!params.isReviewer) {
         throw new PersistentDatabaseError('FORBIDDEN: Not authorized to view this evidence.', 403, 'FORBIDDEN');
+      }
+      // Production/S3 evidence MUST have a verified CLEAN ClamAV verdict bound to SHA-256 & version
+      if (meta.storageBackend === 'S3_PRIVATE' || isLiveKycEnabled()) {
+        if (!isEvidenceScanVerifiedClean(meta)) {
+          throw new PersistentDatabaseError(
+            'FORBIDDEN: Evidence has not passed bound ClamAV malware verification and cannot be opened by reviewers.',
+            409,
+            'EVIDENCE_NOT_SCANNED'
+          );
+        }
       }
       const ownerDraft = await prisma.kycEnrollmentDraft.findUnique({
         where: { userId: meta.ownerUserId },
@@ -958,14 +1146,40 @@ export async function retrieveAuthorizedEvidence(params: {
       }
     }
 
-    const buffer = getDecryptedObject({ objectKey: meta.objectKey, ivB64: meta.ivB64, authTagB64: meta.authTagB64 });
+    const aadContext = meta.encryptionAadHash
+      ? {
+          objectKey: meta.objectKey,
+          ownerUserId: meta.ownerUserId,
+          purpose: meta.purpose as ObjectPurpose,
+          sha256Hex: meta.sha256Hex,
+          evidenceVersion: meta.evidenceVersion,
+          mimeType: meta.mimeType,
+        }
+      : undefined;
+
+    const buffer =
+      meta.storageBackend === 'S3_PRIVATE'
+        ? await getS3DecryptedObject({
+            objectKey: meta.objectKey,
+            ivB64: meta.ivB64,
+            authTagB64: meta.authTagB64,
+            key: getEncryptionKeyBuffer(true),
+            aadContext: aadContext!,
+          })
+        : getDecryptedObject({
+            objectKey: meta.objectKey,
+            ivB64: meta.ivB64,
+            authTagB64: meta.authTagB64,
+            aadContext,
+          });
+
     await prisma.auditLog.create({
       data: {
         actorId: params.actorUserId,
         action: 'KYC_EVIDENCE_VIEWED',
         entityType: 'EncryptedObjectMeta',
         entityId: meta.objectKey,
-        metadata: { purpose: meta.purpose, viewerIsOwner: isOwner },
+        metadata: { purpose: meta.purpose, viewerIsOwner: isOwner, storageBackend: meta.storageBackend },
       },
     });
     return { buffer, mimeType: meta.mimeType };
@@ -1007,7 +1221,22 @@ export async function retrieveAuthorizedEvidence(params: {
     }
   }
 
-  const buffer = getDecryptedObject({ objectKey: meta.objectKey, ivB64: meta.ivB64, authTagB64: meta.authTagB64 });
+  const localAadContext = meta.encryptionAadHash
+    ? {
+        objectKey: meta.objectKey,
+        ownerUserId: meta.ownerUserId,
+        purpose: meta.purpose,
+        sha256Hex: meta.sha256Hex,
+        evidenceVersion: meta.evidenceVersion ?? 1,
+        mimeType: meta.mimeType,
+      }
+    : undefined;
+  const buffer = getDecryptedObject({
+    objectKey: meta.objectKey,
+    ivB64: meta.ivB64,
+    authTagB64: meta.authTagB64,
+    aadContext: localAadContext,
+  });
   return { buffer, mimeType: meta.mimeType };
 }
 
@@ -1238,9 +1467,9 @@ export async function reviewKycApplication(params: {
     throw new PersistentDatabaseError('A documented reason is required for rejection or resubmission.', 400, 'REASON_REQUIRED');
   }
 
-  if (targetStage === 'APPROVED' && process.env.VERCEL_ENV === 'production') {
+  if (targetStage === 'APPROVED' && process.env.VERCEL_ENV === 'production' && !isLiveKycEnabled()) {
     throw new PersistentDatabaseError(
-      'KYC approvals are disabled in production until real private storage and malware scanner verdicts are active.',
+      'KYC approvals are disabled in production until private S3 storage, private ClamAV scanning, legal retention approval, and AHCS_LIVE_KYC_ENABLED=true are configured.',
       503,
       'PROD_APPROVAL_BLOCKED_NO_SCANNER'
     );
@@ -1286,13 +1515,11 @@ export async function reviewKycApplication(params: {
           tx.encryptedObjectMeta.findUnique({ where: { objectKey: draft.photoObjectKey } }),
         ]);
         const unscannedOk = isUnscannedFixtureApprovalAllowed(draft.user.phone || draft.user.email);
-        if (
-          !docMeta ||
-          !photoMeta ||
-          ((docMeta.scanStatus !== 'CLEAN' || photoMeta.scanStatus !== 'CLEAN') && !unscannedOk)
-        ) {
+        const docClean = docMeta ? isEvidenceScanVerifiedClean(docMeta) : false;
+        const photoClean = photoMeta ? isEvidenceScanVerifiedClean(photoMeta) : false;
+        if (!docMeta || !photoMeta || ((!docClean || !photoClean) && !unscannedOk)) {
           throw new PersistentDatabaseError(
-            'Quarantined or unscanned evidence cannot be approved without verified malware scan clearance.',
+            'Quarantined or unscanned evidence cannot be approved without verified SHA-256 and version-bound ClamAV scan clearance.',
             409,
             'EVIDENCE_NOT_SCANNED'
           );

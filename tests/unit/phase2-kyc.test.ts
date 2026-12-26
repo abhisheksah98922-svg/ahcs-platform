@@ -260,13 +260,14 @@ describe('Phase 2 Consent-First, Reviewer A/B Isolation & Card Issuance', () => 
 });
 
 describe('Phase 2 Migration Chain & Legacy Bypass Check', () => {
-  it('orders all 3 migrations cleanly with zero destructive SQL', () => {
+  it('orders all 4 migrations cleanly with zero destructive SQL', () => {
     const dir = path.join(process.cwd(), 'prisma', 'migrations');
     const names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
     expect(names).toEqual([
       '20261225000000_baseline_schema',
       '20261226000000_phase1_card_workflow',
       '20261227000000_phase2_kyc_enrollment',
+      '20261228000000_phase3_storage_scanner',
     ]);
   });
 

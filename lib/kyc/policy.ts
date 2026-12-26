@@ -1,4 +1,11 @@
 import { PersistentDatabaseError } from '@/lib/db/mode';
+import {
+  getDltSmsProviderStatus,
+  isClamavConfigured,
+  isLiveKycEnabled,
+  isLiveSmsOtpEnabled,
+  isS3StorageConfigured,
+} from '@/lib/config/capabilities';
 
 export type KycStageValue =
   | 'DRAFT'
@@ -208,8 +215,13 @@ export function validateIdentityDocumentInput(input: {
 
 export function getKycCapabilityFlags() {
   const isProd = process.env.VERCEL_ENV === 'production';
+  const liveKyc = isLiveKycEnabled();
+  const s3Configured = isS3StorageConfigured();
+  const clamavConfigured = isClamavConfigured();
+  const smsStatus = getDltSmsProviderStatus();
   const fixtureEnabled =
     !isProd &&
+    !process.env.VERCEL &&
     (process.env.AHCS_KYC_FIXTURE_ENABLED === 'true' || process.env.NODE_ENV === 'test');
   return {
     aadhaarOfflineQrAvailable: false,
@@ -218,16 +230,20 @@ export function getKycCapabilityFlags() {
     certifiedLivenessAvailable: false,
     certifiedLivenessNotice:
       'Live camera capture is for manual human reviewer comparison only. Certified biometric liveness and automated face-matching are disabled pending an authorized provider and explicit consent.',
-    smsGatewayConfigured: Boolean(process.env.FAST2SMS_API_KEY || process.env.TWILIO_ACCOUNT_SID),
+    smsGatewayConfigured: smsStatus.configured && isLiveSmsOtpEnabled(),
+    smsProvider: smsStatus.provider,
+    smsDltBound: smsStatus.dltTemplateBound,
     emailGatewayConfigured: Boolean(process.env.SMTP_USER && process.env.SMTP_PASS),
-    // Never claim real scanner or private bucket active until integrations are implemented!
-    malwareScannerConfigured: false,
-    privateBucketConfigured: false,
-    storageMode: isProd
-      ? 'unavailable_fail_closed'
-      : fixtureEnabled
-        ? 'local_isolated_encrypted_fixture'
-        : 'fixture_disabled_fail_closed',
+    malwareScannerConfigured: clamavConfigured,
+    privateBucketConfigured: s3Configured,
+    liveKycEnabled: liveKyc,
+    storageMode: liveKyc
+      ? 's3_private_clamav_gated'
+      : isProd
+        ? 'unavailable_fail_closed'
+        : fixtureEnabled
+          ? 'local_isolated_encrypted_fixture'
+          : 'fixture_disabled_fail_closed',
     pilotAgeMinimum: 18,
   };
 }

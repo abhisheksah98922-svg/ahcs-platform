@@ -1,6 +1,7 @@
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 generator client {
@@ -824,24 +825,36 @@ model KycEnrollmentDraft {
 }
 
 model EncryptedObjectMeta {
-  id               String            @id @default(uuid())
-  ownerUserId      String
-  objectKey        String            @unique
-  purpose          String            // 'IDENTITY_DOC' | 'PORTRAIT_PHOTO'
-  mimeType         String            // image/jpeg, image/png, application/pdf
-  sizeBytes        Int
-  sha256Hex        String
-  ivB64            String
-  authTagB64       String
-  encryptionScheme String            @default("AES-256-GCM")
-  scanStatus       MalwareScanStatus @default(PENDING_SCANNER_UNCONFIGURED)
-  expiresAt        DateTime?
-  deletedAt        DateTime?
-  createdAt        DateTime          @default(now())
+  id                   String            @id @default(uuid())
+  ownerUserId          String
+  objectKey            String            @unique
+  purpose              String            // 'IDENTITY_DOC' | 'PORTRAIT_PHOTO'
+  mimeType             String            // image/jpeg, image/png, application/pdf
+  sizeBytes            Int
+  sha256Hex            String
+  ivB64                String
+  authTagB64           String
+  encryptionScheme     String            @default("AES-256-GCM")
+  evidenceVersion      Int               @default(1)
+  storageBackend       String            @default("LOCAL_FIXTURE")
+  encryptionAadHash    String?
+  scanStatus           MalwareScanStatus @default(PENDING_SCANNER_UNCONFIGURED)
+  scanEngine           String?
+  scanSignatureVersion String?
+  scanSha256Bound      String?
+  scanEvidenceVersion  Int?
+  scanVerdictDetail    String?
+  scannedAt            DateTime?
+  quarantinedAt        DateTime?
+  retentionUntil       DateTime?
+  expiresAt            DateTime?
+  deletedAt            DateTime?
+  createdAt            DateTime          @default(now())
 
-  owner            User              @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  owner                User              @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
 
   @@index([ownerUserId, purpose])
+  @@index([scanStatus])
 }
 
 model KycConsentRecord {
