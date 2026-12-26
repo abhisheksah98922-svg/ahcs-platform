@@ -90,8 +90,9 @@ jobs:
 
       - name: Start isolated real RustFS and ClamAV containers
         run: |
-          docker volume create ahcs-ci-rustfs-data
-          docker run -d --name ahcs-ci-rustfs -p 127.0.0.1:9000:9000 -v ahcs-ci-rustfs-data:/data -e RUSTFS_ACCESS_KEY=AHCSCIACCESS2026 -e RUSTFS_SECRET_KEY=ahcs_ci_rustfs_secret_password -e RUSTFS_ADDRESS=:9000 -e RUSTFS_CONSOLE_ENABLE=false ghcr.io/rustfs/rustfs:1.1.0-glibc@sha256:72ba96d62690e514227acefdf766b54ec6a302d8a6bac4bd45d447ff1a859b4c /data
+          mkdir -p "$RUNNER_TEMP/ahcs-rustfs-data" "$RUNNER_TEMP/ahcs-rustfs-logs"
+          sudo chown 10001:10001 "$RUNNER_TEMP/ahcs-rustfs-data" "$RUNNER_TEMP/ahcs-rustfs-logs"
+          docker run -d --name ahcs-ci-rustfs -p 127.0.0.1:9000:9000 -v "$RUNNER_TEMP/ahcs-rustfs-data:/data" -v "$RUNNER_TEMP/ahcs-rustfs-logs:/logs" -e RUSTFS_OBS_LOG_DIRECTORY=/logs -e RUSTFS_VOLUMES=/data -e RUSTFS_ACCESS_KEY=AHCSCIACCESS2026 -e RUSTFS_SECRET_KEY=ahcs_ci_rustfs_secret_password -e RUSTFS_ADDRESS=0.0.0.0:9000 -e RUSTFS_CONSOLE_ENABLE=false ghcr.io/rustfs/rustfs:1.1.0-glibc@sha256:72ba96d62690e514227acefdf766b54ec6a302d8a6bac4bd45d447ff1a859b4c /data
           docker run -d --name ahcs-ci-clamav -p 127.0.0.1:3310:3310 clamav/clamav:1.4
 
       - name: Install locked dependencies (including dev deps despite NODE_ENV=production)
@@ -124,6 +125,7 @@ jobs:
         run: |
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:9000/health >/dev/null; then break; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' ahcs-ci-rustfs)" != true ]; then docker logs --tail 60 ahcs-ci-rustfs; exit 1; fi
             sleep 2
           done
           curl -fsS http://127.0.0.1:9000/health >/dev/null
@@ -152,3 +154,10 @@ jobs:
           CLAMAV_HOST: 127.0.0.1
           CLAMAV_PORT: '3310'
         run: node scripts/ci_phase3_integrations.mjs
+
+      - name: Diagnose isolated service failures
+        if: failure()
+        run: |
+          docker ps -a --filter name=ahcs-ci-
+          docker logs --tail 80 ahcs-ci-rustfs || true
+          docker logs --tail 80 ahcs-ci-clamav || true
