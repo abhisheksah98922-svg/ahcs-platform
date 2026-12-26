@@ -56,8 +56,8 @@ export function Reveal({
     <div
       ref={ref}
       style={{ transitionDelay: `${delay}ms` }}
-      className={`transition-all duration-500 ease-out will-change-transform ${
-        visible ? 'opacity-100 translate-y-0 translate-x-0' : `opacity-0 ${initialTransform}`
+      className={`transition-transform duration-500 ease-out will-change-transform ${
+        visible ? 'translate-y-0 translate-x-0 opacity-100' : `${initialTransform} opacity-95`
       } ${className}`}
     >
       {children}

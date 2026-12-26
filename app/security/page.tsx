@@ -3,15 +3,10 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
-  ShieldAlert,
   ShieldCheck,
-  Smartphone,
   Laptop,
   LogOut,
-  Clock,
-  MapPin,
-  KeyRound,
-  History,
+  Lock,
   AlertTriangle,
   CheckCircle2,
   RefreshCw,
@@ -33,13 +28,13 @@ interface AuditEvent {
   targetResource: string;
   createdAt: string;
   ipAddress?: string | null;
-  userAgent?: string | null;
 }
 
 export default function SecurityCenterPage() {
   const [sessions, setSessions] = useState<ActiveSession[]>([]);
   const [recentActivity, setRecentActivity] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [unauthorized, setUnauthorized] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -47,22 +42,18 @@ export default function SecurityCenterPage() {
     setLoading(true);
     try {
       const res = await fetch('/api/v1/security/sessions');
+      if (res.status === 401 || res.status === 403) {
+        setUnauthorized(true);
+        return;
+      }
       const data = await res.json();
       if (res.ok && data.success) {
+        setUnauthorized(false);
         setSessions(data.sessions || []);
         setRecentActivity(data.recentActivity || []);
-      } else if (res.status === 401) {
-        setNotification({
-          type: 'error',
-          message: 'Please log in to view active security credentials and sessions.',
-        });
       }
-    } catch (err: any) {
-      console.error('Error fetching security sessions:', err);
-      setNotification({
-        type: 'error',
-        message: 'Failed to contact security center service.',
-      });
+    } catch {
+      setNotification({ type: 'error', message: 'Failed to load session information.' });
     } finally {
       setLoading(false);
     }
@@ -83,250 +74,146 @@ export default function SecurityCenterPage() {
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setNotification({
-          type: 'success',
-          message: data.message,
-        });
-        fetchSecurityData();
+        setNotification({ type: 'success', message: data.message });
+        await fetchSecurityData();
       } else {
-        setNotification({
-          type: 'error',
-          message: data.error || 'Failed to terminate other sessions.',
-        });
+        setNotification({ type: 'error', message: data.error || 'Failed to revoke other sessions.' });
       }
-    } catch (err: any) {
-      setNotification({
-        type: 'error',
-        message: err.message || 'Network error occurred.',
-      });
+    } catch {
+      setNotification({ type: 'error', message: 'Network error revoking sessions.' });
     } finally {
       setActionLoading(false);
     }
   };
 
+  if (loading) {
+    return (
+      <div className="min-h-[60vh] bg-[#F5F8FC] flex items-center justify-center p-6">
+        <div className="text-xs text-[#64748B]">Checking session authorization…</div>
+      </div>
+    );
+  }
+
+  if (unauthorized) {
+    return (
+      <div className="min-h-[70vh] bg-[#F5F8FC] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-[#DFE7F0] p-8 text-center shadow-card space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-[#E6F7F2] text-[#00B38F] flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-extrabold text-[#0B2342]">Sign In Required</h1>
+          <p className="text-xs text-[#64748B] leading-relaxed">
+            Session management and activity logs are restricted to authenticated account holders. Sign in to review or revoke your active devices.
+          </p>
+          <div className="space-y-2.5 pt-2">
+            <Link
+              href="/login"
+              className="block w-full py-2.5 rounded-xl bg-[#00B38F] hover:bg-[#009E7E] text-white text-xs font-bold"
+            >
+              Member Sign In
+            </Link>
+            <Link
+              href="/privacy"
+              className="block w-full py-2 rounded-xl bg-[#F5F8FC] text-[#0B2342] text-xs font-semibold border border-[#DFE7F0]"
+            >
+              Read Privacy Policy
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-24">
-      {/* Top Header */}
-      <div className="bg-slate-900 text-white border-b border-slate-800">
+    <div className="min-h-screen bg-[#F5F8FC] pb-20">
+      <div className="bg-[#0B2342] text-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
-          <Link
-            href="/dashboard"
-            className="inline-flex items-center gap-2 text-xs font-semibold text-slate-400 hover:text-white mb-4 transition"
-          >
-            <ChevronLeft className="w-4 h-4" /> Back to Patient Dashboard
+          <Link href="/dashboard" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white mb-3">
+            <ChevronLeft className="w-4 h-4" /> Back to Dashboard
           </Link>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-semibold border border-emerald-500/30 mb-2">
-                <ShieldCheck className="w-4 h-4" />
-                <span>Zero-Trust Security Perimeter Active</span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-black tracking-tight">Security & Session Center</h1>
-              <p className="text-xs sm:text-sm text-slate-300 mt-1">
-                Manage authenticated devices, cryptographic tokens, and inspect real-time clinical access logs.
+              <h1 className="text-2xl sm:text-3xl font-extrabold">Security &amp; Session Center</h1>
+              <p className="text-xs text-slate-300 mt-1">
+                Review authenticated devices and recent account activity.
               </p>
             </div>
-
             <button
               onClick={fetchSecurityData}
-              disabled={loading}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 transition"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold border border-white/20"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh
             </button>
           </div>
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 mt-8 space-y-8">
-        {/* Banner Alerts */}
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 mt-8 space-y-6">
         {notification && (
           <div
-            className={`p-4 rounded-2xl text-xs sm:text-sm font-medium flex items-center gap-3 border ${
+            className={`p-4 rounded-2xl text-xs font-medium flex items-center gap-2.5 border ${
               notification.type === 'success'
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                ? 'bg-[#E6F7F2] text-[#0B2342] border-[#BEE9DC]'
                 : 'bg-rose-50 text-rose-800 border-rose-200'
             }`}
           >
             {notification.type === 'success' ? (
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#00B38F]" />
             ) : (
-              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-[#DC2626]" />
             )}
             <span>{notification.message}</span>
           </div>
         )}
 
-        {/* Section 1: Active Sessions */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <Laptop className="w-5 h-5 text-blue-600" />
-                Active Devices & Sessions ({sessions.length})
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Every browser or mobile terminal currently authorized to access your AHCS records.
-              </p>
-            </div>
-
+        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#DFE7F0] shadow-subtle space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#DFE7F0] pb-4">
+            <h2 className="text-base font-bold text-[#0B2342] flex items-center gap-2">
+              <Laptop className="w-5 h-5 text-[#00B38F]" />
+              Active Sessions ({sessions.length})
+            </h2>
             {sessions.length > 1 && (
               <button
                 onClick={handleLogoutAllOther}
                 disabled={actionLoading}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow transition disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-[#DC2626] border border-rose-200 text-xs font-bold"
               >
-                {actionLoading ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                ) : (
-                  <LogOut className="w-4 h-4" />
-                )}
-                Revoke All Other Sessions
+                <LogOut className="w-3.5 h-3.5" /> Sign Out Other Devices
               </button>
             )}
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {sessions.map((sess) => (
-              <div
-                key={sess.id}
-                className={`p-5 rounded-2xl border transition-all ${
-                  sess.isCurrent
-                    ? 'border-blue-300 bg-blue-50/40'
-                    : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
-                        sess.isCurrent ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'
-                      }`}
-                    >
-                      <Laptop className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-slate-900">
-                          {sess.userAgent.includes('Mobile') ? 'Mobile Device' : 'Desktop Browser'}
-                        </span>
-                        {sess.isCurrent && (
-                          <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-bold">
-                            Current Session
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-xs font-mono text-slate-500 block truncate max-w-[220px]">
-                        {sess.userAgent}
-                      </span>
-                    </div>
-                  </div>
+          <div className="space-y-3">
+            {sessions.map((s) => (
+              <div key={s.id} className="p-4 rounded-2xl bg-[#F5F8FC] border border-[#DFE7F0] flex items-center justify-between gap-4 text-xs">
+                <div className="min-w-0">
+                  <div className="font-bold text-[#0B2342] truncate">{s.userAgent || 'Browser session'}</div>
+                  <div className="text-[#64748B] mt-0.5">{s.ipAddress || 'Unknown IP'}</div>
                 </div>
-
-                <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between text-xs text-slate-500">
-                  <span className="flex items-center gap-1 font-mono">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                    IP: {sess.ipAddress}
+                {s.isCurrent && (
+                  <span className="px-2.5 py-1 rounded-full bg-[#E6F7F2] text-[#00876C] font-bold border border-[#BEE9DC] shrink-0">
+                    Current
                   </span>
-                  <span className="flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-slate-400" />
-                    {new Date(sess.createdAt).toLocaleString()}
-                  </span>
-                </div>
+                )}
               </div>
             ))}
           </div>
         </div>
 
-        {/* Section 2: Security & Authentication Overview */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center">
-              <KeyRound className="w-4 h-4" />
-            </div>
-            <h3 className="text-sm font-bold text-slate-900">Multi-Factor Authentication</h3>
-            <p className="text-xs text-slate-500">
-              Cryptographic SMS & Email OTP authentication enforced on all high-risk clinical transactions.
-            </p>
-            <span className="inline-block text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-              Enabled (Mandatory)
-            </span>
-          </div>
-
-          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center">
-              <ShieldCheck className="w-4 h-4" />
-            </div>
-            <h3 className="text-sm font-bold text-slate-900">Dynamic Smart Card QR</h3>
-            <p className="text-xs text-slate-500">
-              HMAC-SHA256 time-rotating QR codes prevent unauthorized physical card cloning or replay attacks.
-            </p>
-            <span className="inline-block text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200">
-              Active (60s Expiry)
-            </span>
-          </div>
-
-          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
-              <ShieldAlert className="w-4 h-4" />
-            </div>
-            <h3 className="text-sm font-bold text-slate-900">Fraud & Velocity Guard</h3>
-            <p className="text-xs text-slate-500">
-              Automatic anomaly scoring protects against excessive rapid emergency access attempts.
-            </p>
-            <span className="inline-block text-[11px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-              Real-time Monitored
-            </span>
-          </div>
-        </div>
-
-        {/* Section 3: Real-Time Audit Log History */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <History className="w-5 h-5 text-slate-700" />
-                Immutable Access & Event Logs
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Every authorization event, record access, and consent grant is cryptographically logged.
-              </p>
-            </div>
-          </div>
-
+        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#DFE7F0] shadow-subtle space-y-4">
+          <h2 className="text-base font-bold text-[#0B2342] flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-[#00B38F]" />
+            Recent Account Activity
+          </h2>
           {recentActivity.length === 0 ? (
-            <div className="text-center py-8 text-xs text-slate-400">
-              No recent audit events registered in current session.
-            </div>
+            <p className="text-xs text-[#64748B]">No recent audit events recorded.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-100 text-slate-400 font-semibold">
-                    <th className="pb-3 font-medium">Timestamp</th>
-                    <th className="pb-3 font-medium">Action</th>
-                    <th className="pb-3 font-medium">Resource</th>
-                    <th className="pb-3 font-medium">Network IP</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {recentActivity.map((evt) => (
-                    <tr key={evt.id} className="hover:bg-slate-50/50">
-                      <td className="py-3 text-slate-500 whitespace-nowrap">
-                        {new Date(evt.createdAt).toLocaleString()}
-                      </td>
-                      <td className="py-3 font-mono font-bold text-slate-800">
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                          {evt.action}
-                        </span>
-                      </td>
-                      <td className="py-3 text-slate-600 font-medium">{evt.targetResource}</td>
-                      <td className="py-3 font-mono text-slate-400">{evt.ipAddress || 'Internal'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="space-y-2 text-xs">
+              {recentActivity.map((ev) => (
+                <div key={ev.id} className="p-3 rounded-xl bg-[#F5F8FC] border border-[#DFE7F0] flex items-center justify-between">
+                  <span className="font-mono font-semibold text-[#0B2342]">{ev.action}</span>
+                  <span className="text-[#64748B]">{new Date(ev.createdAt).toLocaleString()}</span>
+                </div>
+              ))}
             </div>
           )}
         </div>

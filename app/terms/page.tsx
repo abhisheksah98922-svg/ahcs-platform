@@ -60,11 +60,11 @@ export default function TermsOfServicePage() {
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-slate-900">
-              4. Emergency Break-Glass Use
+            <h2 className="text-lg font-bold text-[#0B2342]">
+              4. Card Verification &amp; Emergency Access
             </h2>
             <p>
-              The emergency QR code on your card is intended for urgent medical identification during acute health crises or accidents. You acknowledge that anyone scanning your physical card will be presented with your designated emergency vital parameters (blood group, allergies, emergency phone).
+              Public card verification (`ahcs.in/verify`) returns credential validity status only (active, revoked, suspended, expired, or not found) and does not expose personal or medical details. Any emergency access to restricted health information requires an authenticated, verified responder with a documented role, emergency reason, time-limited scope, and tamper-evident audit entry. Scanning a physical card alone does not grant anonymous access to medical records.
             </p>
           </section>
 

@@ -26,14 +26,14 @@ export default function EmergencyPreviewPage() {
         
         {/* Header */}
         <div className="text-center max-w-2xl mx-auto">
-          <span className="text-xs font-bold uppercase tracking-widest text-rose-700 bg-rose-50 px-3 py-1 rounded-full border border-rose-200">
-            24x7 Break-Glass Technology
+          <span className="text-xs font-bold uppercase tracking-widest text-amber-800 bg-amber-50 px-3 py-1 rounded-full border border-amber-300">
+            SYNTHETIC PREVIEW ONLY · NOT A LIVE GATEWAY
           </span>
-          <h1 className="text-3xl sm:text-4xl font-black text-slate-900 mt-3">
-            Emergency QR Gateway Simulator
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0B2342] mt-3">
+            Emergency Workflow Preview (Illustrative Only)
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-2">
-            See exactly what paramedics and emergency room doctors see when they scan an AHCS Health Card in a crisis.
+          <p className="text-xs sm:text-sm text-[#64748B] mt-2">
+            Illustrative synthetic demonstration only. Live AHCS does <strong>NOT</strong> expose patient data to unauthenticated QR scans — real emergency access requires verified responder sign-in at <Link href="/emergency" className="text-[#00876C] font-bold underline">/emergency</Link>.
           </p>
         </div>
 
@@ -48,17 +48,17 @@ export default function EmergencyPreviewPage() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              1. Physical Card QR Code
+              1. Sample QR Concept (DEMO)
             </button>
             <button
               onClick={() => setActiveTab('GATEWAY')}
               className={`px-6 py-2.5 rounded-xl transition-all ${
                 activeTab === 'GATEWAY' 
-                  ? 'bg-rose-600 text-white shadow-xs' 
+                  ? 'bg-[#DC2626] text-white shadow-xs' 
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              2. Paramedic ER View (Live Gateway)
+              2. Authenticated Responder Concept (SYNTHETIC)
             </button>
           </div>
         </div>

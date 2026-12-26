@@ -31,13 +31,14 @@ export default function FindCarePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const loadProviders = async (searchTerm = '', selectedCity = '') => {
+  const loadProviders = async (searchTerm = '', selectedCity = '', selectedCategory = '') => {
     setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams({ status: 'VERIFIED' });
-      if (searchTerm.trim()) params.set('q', searchTerm.trim());
+      if (searchTerm.trim()) params.set('query', searchTerm.trim());
       if (selectedCity) params.set('city', selectedCity);
+      if (selectedCategory) params.set('category', selectedCategory);
       const res = await fetch(`/api/v1/providers?${params.toString()}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not load directory.');
@@ -51,7 +52,11 @@ export default function FindCarePage() {
   };
 
   useEffect(() => {
-    loadProviders();
+    const sp = new URLSearchParams(window.location.search);
+    const cat = sp.get('category') || '';
+    const cty = sp.get('city') || '';
+    if (cty) setCity(cty);
+    loadProviders('', cty, cat);
   }, []);
 
   const handleSearch = (e: React.FormEvent) => {

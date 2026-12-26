@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db/store';
 import { ProviderCategory } from '@/lib/db/types';
+import { deduplicateProviders } from '@/lib/verification/helpers';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,23 +9,40 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const category = searchParams.get('category') || undefined;
-    const query = searchParams.get('query') || undefined;
+    const query = searchParams.get('query') || searchParams.get('q') || undefined;
     const city = searchParams.get('city') || undefined;
-    const status = searchParams.get('status') || 'VERIFIED'; // Default to verified providers for public directory
+    const status = searchParams.get('status') || 'VERIFIED';
     const emergencyParam = searchParams.get('emergency24x7');
     const emergency24x7 = emergencyParam !== null ? emergencyParam === 'true' : undefined;
     const speciality = searchParams.get('speciality') || undefined;
     const partnerTier = searchParams.get('partnerTier') || undefined;
 
-    const providers = db.listProviders({ category, query, city, status, emergency24x7, speciality, partnerTier });
+    // Never expose unverified local seed/demo facilities as verified partners in production
+    // unless backed by a live PostgreSQL database or explicit staging opt-in.
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !process.env.DATABASE_URL &&
+      process.env.ALLOW_DEMO_DIRECTORY !== 'true' &&
+      status === 'VERIFIED'
+    ) {
+      return NextResponse.json({
+        success: true,
+        count: 0,
+        providers: [],
+        notice: 'Network enrollment is in progress. Verified partner facilities will appear here once licensing review is completed.',
+      });
+    }
+
+    const raw = db.listProviders({ category, query, city, status, emergency24x7, speciality, partnerTier });
+    const providers = deduplicateProviders(raw);
 
     return NextResponse.json({
       success: true,
       count: providers.length,
       providers,
     });
-  } catch (error: any) {
-    console.error('Error fetching providers:', error);
+  } catch (error) {
+    console.error('[PROVIDERS_GET_ERROR]', error instanceof Error ? error.message : 'Unknown error');
     return NextResponse.json({ error: 'Failed to fetch providers' }, { status: 500 });
   }
 }
@@ -48,17 +66,23 @@ export async function POST(request: NextRequest) {
     } = body;
 
     if (!name || !category || !registrationNumber || !medicalCouncil || !phone || !email || !city) {
-      return NextResponse.json({
-        error: 'Missing required fields: name, category, registrationNumber, medicalCouncil, phone, email, and city are mandatory',
-      }, { status: 400 });
+      return NextResponse.json(
+        {
+          error:
+            'Missing required fields: name, category, registrationNumber, medicalCouncil, phone, email, and city are mandatory',
+        },
+        { status: 400 }
+      );
     }
 
-    // Check duplicate registration
     const existing = db.findProviderByRegistration(registrationNumber);
     if (existing) {
-      return NextResponse.json({
-        error: `A healthcare provider is already registered with registration number ${registrationNumber}`,
-      }, { status: 409 });
+      return NextResponse.json(
+        {
+          error: `A healthcare provider is already registered with registration number ${registrationNumber}`,
+        },
+        { status: 409 }
+      );
     }
 
     const newProvider = db.createProvider({
@@ -96,17 +120,20 @@ export async function POST(request: NextRequest) {
           registrationNumber: newProvider.registrationNumber,
         },
       });
-    } catch (e) {
+    } catch {
       // Non-blocking audit log
     }
 
-    return NextResponse.json({
-      success: true,
-      message: 'Healthcare facility registration submitted. Queued for credential verification by AHCS officer.',
-      provider: newProvider,
-    }, { status: 201 });
-  } catch (error: any) {
-    console.error('Error registering provider:', error);
-    return NextResponse.json({ error: error?.message || 'Failed to process provider registration' }, { status: 500 });
+    return NextResponse.json(
+      {
+        success: true,
+        message: 'Provider registration submitted for verification review.',
+        provider: newProvider,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error('[PROVIDERS_POST_ERROR]', error instanceof Error ? error.message : 'Unknown error');
+    return NextResponse.json({ error: 'Failed to submit provider registration' }, { status: 500 });
   }
 }
