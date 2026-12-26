@@ -1,16 +1,16 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/auth/sessions';
+import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
+import { isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgGetFullMemberState, pgUpsertProfile } from '@/lib/db/pg-workflow';
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireAuth();
-    const account = db.findAccountByUserId(auth.user.id);
-
-    if (!account) {
+    const auth = await getCurrentUser();
+    if (!auth) {
       return NextResponse.json(
-        { success: false, error: 'Account not found for authenticated user' },
-        { status: 404 }
+        { success: false, error: 'Authentication required to update profile.' },
+        { status: 401 }
       );
     }
 
@@ -36,14 +36,50 @@ export async function POST(request: Request) {
       );
     }
 
-    // Upsert Profile
+    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null;
+    const userAgent = request.headers.get('user-agent') || null;
+
+    if (isPersistentDbMode()) {
+      await pgUpsertProfile(auth.user.id, {
+        fullName,
+        dateOfBirth,
+        gender: gender || 'PREFER_NOT_TO_SAY',
+        bloodGroup: bloodGroup || null,
+        addressLine1: addressLine1 || '',
+        district,
+        stateProvince: stateProvince || 'Karnataka',
+        pinCode: pinCode || '',
+        emergencyContactName,
+        emergencyContactPhone,
+        emergencyContactRelation: emergencyContactRelation || null,
+        ipAddress,
+        userAgent,
+      });
+
+      const state = await pgGetFullMemberState(auth.user.id);
+      return NextResponse.json({
+        success: true,
+        profile: state?.profile || null,
+        accountState: state?.account.state || 'PROFILE_COMPLETED',
+      });
+    }
+
+    // Explicit local synthetic demo mode only
+    const account = db.findAccountByUserId(auth.user.id);
+    if (!account) {
+      return NextResponse.json(
+        { success: false, error: 'Account not found for authenticated user' },
+        { status: 404 }
+      );
+    }
+
     const profile = db.upsertProfile({
       accountId: account.id,
       fullName: fullName.trim(),
       dateOfBirth,
       gender: gender || 'PREFER_NOT_TO_SAY',
       bloodGroup: bloodGroup || 'UNKNOWN',
-      bloodGroupSource: 'USER_DECLARED', // Never mark verified unless backed by verified lab/document
+      bloodGroupSource: 'USER_DECLARED',
       addressLine1: addressLine1 || '',
       district: district.trim(),
       stateProvince: stateProvince || 'Karnataka',
@@ -54,12 +90,10 @@ export async function POST(request: Request) {
       emergencyContactRelation: emergencyContactRelation || 'Contact',
     });
 
-    // Advance Account State
     if (account.state === 'REGISTERED') {
       db.updateAccountState(account.id, 'PROFILE_COMPLETED');
     }
 
-    // Upsert Emergency Profile
     db.upsertEmergencyProfile({
       accountId: account.id,
       isActive: true,
@@ -70,15 +104,14 @@ export async function POST(request: Request) {
       preferredHospital: body.preferredHospital || null,
     });
 
-    // Audit Log
     db.logAudit({
       actorId: auth.user.id,
       actorRole: auth.user.role,
       action: 'PROFILE_UPDATED',
       targetResource: 'PROFILE',
       targetId: profile.id,
-      ipAddress: request.headers.get('x-forwarded-for'),
-      userAgent: request.headers.get('user-agent'),
+      ipAddress,
+      userAgent,
       metadata: { bloodGroupSource: 'USER_DECLARED' },
     });
 
@@ -88,10 +121,13 @@ export async function POST(request: Request) {
       accountState: account.state,
     });
   } catch (err: any) {
-    console.error('Profile Update Error:', err);
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    }
+    console.error('[PROFILE_UPDATE_ERROR]', err?.message || 'Unexpected error');
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error updating profile' },
-      { status: err.message?.includes('UNAUTHORIZED') ? 401 : 500 }
+      { success: false, error: 'Unable to update profile right now.' },
+      { status: 500 }
     );
   }
 }

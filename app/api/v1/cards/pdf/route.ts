@@ -3,6 +3,8 @@ import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
+import { isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgGetCardForOwnerPdf, pgLogAudit } from '@/lib/db/pg-workflow';
 
 export const dynamic = 'force-dynamic';
 
@@ -101,54 +103,86 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const requestedCardId = searchParams.get('cardId');
 
-    const account = db.findAccountByUserId(auth.user.id);
-    if (!account) {
-      return NextResponse.json(
-        { success: false, error: 'No member account found for this session.' },
-        { status: 404 }
-      );
-    }
+    let memberName = 'Verified Member';
+    let clientIdStr = '';
+    let cardId = '';
+    let cardNumber = '';
+    let cardVersion = 1;
+    let issuedAt: string | null = null;
+    let expiresAt: string | null = null;
+    let rawQrToken = '';
 
-    const clientId = db.findClientIdByAccountId(account.id);
-    const card = db.findCardByAccountId(account.id);
-    const profile = db.findProfileByAccountId(account.id);
+    if (isPersistentDbMode()) {
+      const ownerCard = await pgGetCardForOwnerPdf({
+        userId: auth.user.id,
+        requestedCardId,
+      });
+      memberName = ownerCard.memberName.slice(0, 32);
+      clientIdStr = ownerCard.clientId;
+      cardId = ownerCard.cardId;
+      cardNumber = ownerCard.cardNumber;
+      cardVersion = ownerCard.version;
+      issuedAt = ownerCard.issuedAt;
+      expiresAt = ownerCard.expiresAt;
+      rawQrToken = ownerCard.rawQrToken;
+    } else {
+      const account = db.findAccountByUserId(auth.user.id);
+      if (!account) {
+        return NextResponse.json(
+          { success: false, error: 'No member account found for this session.' },
+          { status: 404 }
+        );
+      }
 
-    // Cross-account access protection: never let one member download another member's card
-    if (requestedCardId && (!card || card.id !== requestedCardId)) {
-      return NextResponse.json(
-        { success: false, error: 'FORBIDDEN: You can only download your own issued AHCS Health Card.' },
-        { status: 403 }
-      );
-    }
+      const clientId = db.findClientIdByAccountId(account.id);
+      const card = db.findCardByAccountId(account.id);
+      const profile = db.findProfileByAccountId(account.id);
 
-    if (!clientId || !card) {
-      return NextResponse.json(
-        { success: false, error: 'No issued AHCS Health Card found. Cards are issued only after officer approval.' },
-        { status: 403 }
-      );
-    }
+      if (requestedCardId && (!card || card.id !== requestedCardId)) {
+        return NextResponse.json(
+          { success: false, error: 'FORBIDDEN: You can only download your own issued AHCS Health Card.' },
+          { status: 403 }
+        );
+      }
 
-    if (card.status !== 'ACTIVE') {
-      return NextResponse.json(
-        {
-          success: false,
-          error: `Card PDF download is available only for ACTIVE cards (current status: ${card.status}).`,
-        },
-        { status: 403 }
-      );
-    }
+      if (!clientId || !card) {
+        return NextResponse.json(
+          { success: false, error: 'No issued AHCS Health Card found. Cards are issued only after officer approval.' },
+          { status: 403 }
+        );
+      }
 
-    const qrToken = db.findActiveQrTokenByCardId(card.id);
-    if (!qrToken || qrToken.isRevoked) {
-      return NextResponse.json(
-        { success: false, error: 'No active verification QR token found for this card.' },
-        { status: 409 }
-      );
+      if (card.status !== 'ACTIVE') {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Card PDF download is available only for ACTIVE cards (current status: ${card.status}).`,
+          },
+          { status: 403 }
+        );
+      }
+
+      const qrToken = db.findActiveQrTokenByCardId(card.id);
+      if (!qrToken || qrToken.isRevoked) {
+        return NextResponse.json(
+          { success: false, error: 'No active verification QR token found for this card.' },
+          { status: 409 }
+        );
+      }
+
+      memberName = (profile?.fullName || 'Verified Member').slice(0, 32);
+      clientIdStr = clientId.clientId;
+      cardId = card.id;
+      cardNumber = card.cardNumber;
+      cardVersion = card.version;
+      issuedAt = card.activatedAt || card.createdAt;
+      expiresAt = card.expiresAt;
+      rawQrToken = qrToken.tokenRaw;
     }
 
     // Opaque revocable HTTPS verification URL ONLY — ZERO medical records or PII in QR
     const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin || 'https://ahcs.in').replace(/\/$/, '');
-    const verificationUrl = `${baseUrl}/verify?token=${encodeURIComponent(qrToken.tokenRaw)}`;
+    const verificationUrl = `${baseUrl}/verify?token=${encodeURIComponent(rawQrToken)}`;
 
     const qrPngBuffer = await QRCode.toBuffer(verificationUrl, {
       type: 'png',
@@ -158,7 +192,7 @@ export async function GET(request: NextRequest) {
     });
 
     const pdf = await PDFDocument.create();
-    pdf.setTitle(`AHCS Health Card — ${clientId.clientId}`);
+    pdf.setTitle(`AHCS Health Card — ${clientIdStr}`);
     pdf.setAuthor('AHCS — Advanced Health Care System');
     pdf.setSubject('Private Health ID Card (CR80)');
 
@@ -167,9 +201,8 @@ export async function GET(request: NextRequest) {
     const fontMono = await pdf.embedFont(StandardFonts.CourierBold);
     const qrImage = await pdf.embedPng(qrPngBuffer);
 
-    const memberName = (profile?.fullName || 'Verified Member').slice(0, 32);
-    const issuedLabel = formatDateShort(card.activatedAt || card.createdAt);
-    const expiresLabel = formatDateShort(card.expiresAt);
+    const issuedLabel = formatDateShort(issuedAt);
+    const expiresLabel = formatDateShort(expiresAt);
 
     // =========================================================================
     // PAGE 1 — FRONT (Board 08 CR80 Landscape)
@@ -232,7 +265,7 @@ export async function GET(request: NextRequest) {
     // Identity fields (strictly bounded before QR border at CARD_W - 56)
     const maxIdentityW = CARD_W - 56 - 60 - 6;
     front.drawText('AHCS CLIENT ID', { x: 60, y: 95, size: 4.8, font: fontBold, color: SLATE });
-    const idFit = fitText(clientId.clientId, fontMono, maxIdentityW, 8.0, 6.2);
+    const idFit = fitText(clientIdStr, fontMono, maxIdentityW, 8.0, 6.2);
     front.drawText(idFit.text, { x: 60, y: 84, size: idFit.size, font: fontMono, color: NAVY });
 
     front.drawText('MEMBER NAME', { x: 60, y: 71, size: 4.8, font: fontBold, color: SLATE });
@@ -246,7 +279,7 @@ export async function GET(request: NextRequest) {
       font: fontRegular,
       color: SLATE,
     });
-    front.drawText(`Card No: ${card.cardNumber}  |  v${card.version}`, {
+    front.drawText(`Card No: ${cardNumber}  |  v${cardVersion}`, {
       x: 60,
       y: 40,
       size: 4.5,
@@ -376,26 +409,41 @@ export async function GET(request: NextRequest) {
 
     const pdfBytes = await pdf.save();
 
-    db.logAudit({
-      actorId: auth.user.id,
-      actorRole: auth.user.role,
-      action: 'CARD_PDF_DOWNLOADED',
-      targetResource: 'CARD',
-      targetId: card.id,
-      ipAddress: request.headers.get('x-forwarded-for'),
-      userAgent: request.headers.get('user-agent'),
-      metadata: { clientId: clientId.clientId, cardNumber: card.cardNumber },
-    });
+    if (isPersistentDbMode()) {
+      await pgLogAudit({
+        actorId: auth.user.id,
+        action: 'CARD_PDF_DOWNLOADED',
+        entityType: 'Card',
+        entityId: cardId,
+        ipAddress: request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null,
+        userAgent: request.headers.get('user-agent') || null,
+        metadata: { clientId: clientIdStr, cardNumber },
+      });
+    } else {
+      db.logAudit({
+        actorId: auth.user.id,
+        actorRole: auth.user.role,
+        action: 'CARD_PDF_DOWNLOADED',
+        targetResource: 'CARD',
+        targetId: cardId,
+        ipAddress: request.headers.get('x-forwarded-for'),
+        userAgent: request.headers.get('user-agent'),
+        metadata: { clientId: clientIdStr, cardNumber },
+      });
+    }
 
     return new NextResponse(Buffer.from(pdfBytes), {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="AHCS-Health-Card-${clientId.clientId}.pdf"`,
+        'Content-Disposition': `attachment; filename="AHCS-Health-Card-${clientIdStr}.pdf"`,
         'Cache-Control': 'private, no-store, max-age=0',
       },
     });
   } catch (err: any) {
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    }
     console.error('[CARD_PDF_ERROR]', err?.message || 'PDF generation failed');
     return NextResponse.json(
       { success: false, error: 'Unable to generate personalized card PDF right now.' },

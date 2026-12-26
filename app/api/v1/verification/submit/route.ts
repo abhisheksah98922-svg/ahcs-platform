@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
+import { isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgSubmitVerificationCase } from '@/lib/db/pg-workflow';
 import { hashDocumentNumber, evaluateDuplicateProbability } from '@/lib/duplicate-detector';
 import { sendApplicationReceivedEmail } from '@/lib/email/mailer';
 
@@ -11,32 +13,6 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { success: false, error: 'Authentication required before submitting verification documents.' },
         { status: 401 }
-      );
-    }
-    const account = db.findAccountByUserId(auth.user.id);
-    const profile = account ? db.findProfileByAccountId(account.id) : null;
-
-    if (!account || !profile) {
-      return NextResponse.json(
-        { success: false, error: 'Please complete your profile before submitting verification documents' },
-        { status: 400 }
-      );
-    }
-
-    const existingReq = db.findVerificationRequestByAccountId(account.id);
-    if (
-      account.state === 'CLIENT_ID_ACTIVE' ||
-      existingReq?.status === 'VERIFIED'
-    ) {
-      return NextResponse.json(
-        { success: false, error: 'Your identity is already verified and an AHCS Client ID has been issued.' },
-        { status: 409 }
-      );
-    }
-    if (existingReq && (existingReq.status === 'SUBMITTED' || existingReq.status === 'UNDER_REVIEW')) {
-      return NextResponse.json(
-        { success: false, error: 'An application is already under review. Duplicate submissions are blocked.' },
-        { status: 409 }
       );
     }
 
@@ -53,18 +29,68 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Hash document number for indexed duplicate detection
-    const docHash = hashDocumentNumber(docType, docNumber);
-    const maskedNumber = docNumber.length > 4 
-      ? `XXXX-XXXX-${docNumber.slice(-4)}` 
-      : `XXXX-${docNumber}`;
+    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null;
+    const userAgent = request.headers.get('user-agent') || null;
 
-    // 2. Fetch all existing active candidate profiles for duplicate scoring
-    const allProfiles = db.getAllProfiles().filter(p => p.accountId !== account.id);
+    if (isPersistentDbMode()) {
+      const result = await pgSubmitVerificationCase({
+        userId: auth.user.id,
+        docType,
+        docNumber,
+        fileName,
+        fileSizeBytes,
+        ipAddress,
+        userAgent,
+      });
+
+      if (auth.user.email) {
+        sendApplicationReceivedEmail(auth.user.email, {
+          fullName: auth.profile?.fullName || 'Applicant',
+          requestId: result.verificationRequestId,
+          docType,
+        }).catch(() => {});
+      }
+
+      return NextResponse.json({
+        success: true,
+        ...result,
+      });
+    }
+
+    // Explicit local synthetic demo mode only
+    const account = db.findAccountByUserId(auth.user.id);
+    const profile = account ? db.findProfileByAccountId(account.id) : null;
+
+    if (!account || !profile) {
+      return NextResponse.json(
+        { success: false, error: 'Please complete your profile before submitting verification documents' },
+        { status: 400 }
+      );
+    }
+
+    const existingReq = db.findVerificationRequestByAccountId(account.id);
+    if (account.state === 'CLIENT_ID_ACTIVE' || existingReq?.status === 'VERIFIED') {
+      return NextResponse.json(
+        { success: false, error: 'Your identity is already verified and an AHCS Client ID has been issued.' },
+        { status: 409 }
+      );
+    }
+    if (existingReq && (existingReq.status === 'SUBMITTED' || existingReq.status === 'UNDER_REVIEW')) {
+      return NextResponse.json(
+        { success: false, error: 'An application is already under review. Duplicate submissions are blocked.' },
+        { status: 409 }
+      );
+    }
+
+    const docHash = hashDocumentNumber(docType, docNumber);
+    const maskedNumber =
+      docNumber.length > 4 ? `XXXX-XXXX-${docNumber.slice(-4)}` : `XXXX-${docNumber}`;
+
+    const allProfiles = db.getAllProfiles().filter((p) => p.accountId !== account.id);
     const allDocs = db.getAllVerificationDocuments();
 
-    const candidates = allProfiles.map(p => {
-      const pDoc = allDocs.find(d => d.documentNumberHash === docHash);
+    const candidates = allProfiles.map((p) => {
+      const pDoc = allDocs.find((d) => d.documentNumberHash === docHash);
       const pUser = db.findUserById(db.findAccountById(p.accountId)?.userId || '');
       return {
         id: p.id,
@@ -78,7 +104,6 @@ export async function POST(request: Request) {
       };
     });
 
-    // 3. Execute Duplicate Detection Scoring
     const dupCheck = evaluateDuplicateProbability(
       {
         fullName: profile.fullName,
@@ -92,7 +117,6 @@ export async function POST(request: Request) {
       candidates
     );
 
-    // 4. Create or Update Verification Request in DB
     const verifRequest = db.createOrUpdateVerificationRequest(account.id, {
       status: 'SUBMITTED',
       duplicateCheckResult: dupCheck.status,
@@ -101,10 +125,9 @@ export async function POST(request: Request) {
         matchedFields: dupCheck.matchedFields,
         candidateId: dupCheck.candidateId,
       },
-      assignedOfficerId: 'usr_officer_ananya_01', // Automatically assign to duty officer queue
+      assignedOfficerId: 'usr_officer_ananya_01',
     });
 
-    // 5. Store Verification Document Record
     const verifDoc = db.addVerificationDocument({
       verificationRequestId: verifRequest.id,
       documentType: docType,
@@ -119,18 +142,16 @@ export async function POST(request: Request) {
       verifiedAt: null,
     });
 
-    // 6. Update Account State
     db.updateAccountState(account.id, 'VERIFICATION_PENDING');
 
-    // 7. Audit Log
     db.logAudit({
       actorId: auth.user.id,
       actorRole: auth.user.role,
       action: 'DOCUMENT_UPLOADED',
       targetResource: 'VERIFICATION_DOCUMENT',
       targetId: verifDoc.id,
-      ipAddress: request.headers.get('x-forwarded-for'),
-      userAgent: request.headers.get('user-agent'),
+      ipAddress,
+      userAgent,
       metadata: {
         docType,
         duplicateResult: dupCheck.status,
@@ -138,13 +159,12 @@ export async function POST(request: Request) {
       },
     });
 
-    // 8. Dispatch Real Confirmation Email to Citizen via Gmail SMTP
     if (auth.user.email) {
       sendApplicationReceivedEmail(auth.user.email, {
         fullName: profile.fullName,
         requestId: verifRequest.id,
-        docType: docType,
-      }).catch(err => console.error('[EMAIL_SUBMIT_NOTICE]', err));
+        docType,
+      }).catch(() => {});
     }
 
     return NextResponse.json({
@@ -154,9 +174,12 @@ export async function POST(request: Request) {
       documentId: verifDoc.id,
     });
   } catch (err: any) {
-    console.error('Verification Submit Error:', err);
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    }
+    console.error('[VERIFICATION_SUBMIT_ERROR]', err?.message || 'Unexpected error');
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error submitting verification' },
+      { success: false, error: 'Unable to submit verification documents right now.' },
       { status: 500 }
     );
   }

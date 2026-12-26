@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { db } from '../db/store';
 import { isStagingTestOtpAllowed, deriveStagingTestOtp } from '../staging';
+import { isPersistentDbMode } from '../db/mode';
+import { pgCreateOtpAttempt, pgVerifyAndConsumeOtpAttempt } from '../db/pg-workflow';
 
 export interface SmsProviderInterface {
   sendOtp(mobile: string, code: string): Promise<{ success: boolean; messageId?: string; error?: string }>;
@@ -152,7 +154,11 @@ function hashOtp(code: string): string {
   return crypto.createHash('sha256').update(code).digest('hex');
 }
 
-export async function requestOtp(identifier: string, email?: string): Promise<{
+export async function requestOtp(
+  identifier: string,
+  email?: string,
+  ipAddress?: string | null
+): Promise<{
   success: boolean;
   cooldownRemaining?: number;
   expiresAt?: string;
@@ -172,43 +178,42 @@ export async function requestOtp(identifier: string, email?: string): Promise<{
     return { success: false, error: 'Valid mobile number or email address is required' };
   }
 
-  const existing = otpStore.get(lookupKey);
-  const now = Date.now();
-
-  if (existing && !existing.consumed && now - existing.createdAt < RESEND_COOLDOWN_MS) {
-    const remaining = Math.ceil((RESEND_COOLDOWN_MS - (now - existing.createdAt)) / 1000);
-    return {
-      success: false,
-      cooldownRemaining: remaining,
-      error: `Please wait ${remaining}s before requesting a new OTP`,
-    };
-  }
-
+  const persistent = isPersistentDbMode();
   const stagingAllowlisted =
     isStagingTestOtpAllowed(lookupKey) ||
     (targetEmail ? isStagingTestOtpAllowed(targetEmail) : false);
 
-  // Generate 6-digit cryptographically secure OTP
-  // In isolated staging/preview mode only AND strictly for allowlisted synthetic accounts,
-  // use time-windowed HMAC test OTP so stateless previews can verify without live SMS/SMTP.
+  const now = Date.now();
   const rawCode = stagingAllowlisted
     ? deriveStagingTestOtp(lookupKey)
     : Math.floor(100000 + crypto.randomInt(900000)).toString();
-  const codeHash = hashOtp(rawCode);
 
-  otpStore.set(lookupKey, {
-    identifier: lookupKey,
-    email: targetEmail,
-    codeHash,
-    attempts: 0,
-    expiresAt: now + OTP_TTL_MS,
-    createdAt: now,
-    consumed: false,
-  });
+  let expiresAtIso = new Date(now + OTP_TTL_MS).toISOString();
 
-  // Also bind to email key if provided alongside mobile
-  if (targetEmail && lookupKey !== targetEmail) {
-    otpStore.set(targetEmail, {
+  if (persistent) {
+    // Real PostgreSQL-backed OTP storage — fail closed on DB error, never fall back to memory/JSON
+    const dbRes = await pgCreateOtpAttempt(lookupKey, rawCode, ipAddress || null);
+    if (!dbRes.success) {
+      return {
+        success: false,
+        cooldownRemaining: dbRes.cooldownRemaining,
+        error: dbRes.error,
+      };
+    }
+    if (dbRes.expiresAt) expiresAtIso = dbRes.expiresAt;
+  } else {
+    const existing = otpStore.get(lookupKey);
+    if (existing && !existing.consumed && now - existing.createdAt < RESEND_COOLDOWN_MS) {
+      const remaining = Math.ceil((RESEND_COOLDOWN_MS - (now - existing.createdAt)) / 1000);
+      return {
+        success: false,
+        cooldownRemaining: remaining,
+        error: `Please wait ${remaining}s before requesting a new OTP`,
+      };
+    }
+
+    const codeHash = hashOtp(rawCode);
+    otpStore.set(lookupKey, {
       identifier: lookupKey,
       email: targetEmail,
       codeHash,
@@ -217,6 +222,18 @@ export async function requestOtp(identifier: string, email?: string): Promise<{
       createdAt: now,
       consumed: false,
     });
+
+    if (targetEmail && lookupKey !== targetEmail) {
+      otpStore.set(targetEmail, {
+        identifier: lookupKey,
+        email: targetEmail,
+        codeHash,
+        attempts: 0,
+        expiresAt: now + OTP_TTL_MS,
+        createdAt: now,
+        consumed: false,
+      });
+    }
   }
 
   let channel: 'EMAIL' | 'SMS' = 'SMS';
@@ -240,20 +257,22 @@ export async function requestOtp(identifier: string, email?: string): Promise<{
     smsDispatched = smsResult.success;
   }
 
-  // Log audit event (strictly privacy-safe: never log raw OTP)
-  try {
-    db.logAudit({
-      actorId: null,
-      actorRole: 'ANONYMOUS',
-      action: 'OTP_REQUESTED',
-      targetResource: 'MOBILE_AUTH',
-      targetId: lookupKey,
-      ipAddress: null,
-      userAgent: null,
-      metadata: { channel, stagingAllowlisted },
-    });
-  } catch (err) {
-    // Non-blocking audit log
+  // Log audit event in local demo mode only (persistent mode already logged inside pgCreateOtpAttempt)
+  if (!persistent) {
+    try {
+      db.logAudit({
+        actorId: null,
+        actorRole: 'ANONYMOUS',
+        action: 'OTP_REQUESTED',
+        targetResource: 'MOBILE_AUTH',
+        targetId: lookupKey,
+        ipAddress: ipAddress || null,
+        userAgent: null,
+        metadata: { channel, stagingAllowlisted },
+      });
+    } catch {
+      // Non-blocking audit log in local demo mode
+    }
   }
 
   const isGatewayActive = emailDispatched || smsDispatched;
@@ -276,12 +295,37 @@ export async function requestOtp(identifier: string, email?: string): Promise<{
 
   return {
     success: true,
-    expiresAt: new Date(now + OTP_TTL_MS).toISOString(),
+    expiresAt: expiresAtIso,
     devCode: shouldExposeDevCode ? rawCode : undefined,
     gatewayActive: isGatewayActive,
     channel,
     recipient: targetEmail || cleanMobile,
   };
+}
+
+export async function verifyOtpAsync(
+  identifier: string,
+  enteredCode: string
+): Promise<{ success: boolean; error?: string; email?: string }> {
+  const isEmail = identifier.includes('@');
+  const cleanKey = isEmail ? identifier.trim().toLowerCase() : identifier.replace(/[^0-9+]/g, '');
+
+  if (isStagingTestOtpAllowed(cleanKey)) {
+    const expected = deriveStagingTestOtp(cleanKey);
+    if (enteredCode.trim() === expected) {
+      return { success: true, email: isEmail ? cleanKey : undefined };
+    }
+  }
+
+  if (isPersistentDbMode()) {
+    const result = await pgVerifyAndConsumeOtpAttempt(cleanKey, enteredCode);
+    return {
+      ...result,
+      email: result.success && isEmail ? cleanKey : undefined,
+    };
+  }
+
+  return verifyOtp(identifier, enteredCode);
 }
 
 export function verifyOtp(identifier: string, enteredCode: string): {

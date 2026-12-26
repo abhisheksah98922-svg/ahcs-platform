@@ -2,7 +2,10 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
+import { isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgReplaceCard } from '@/lib/db/pg-workflow';
 import { generateSecureAccessToken, generateCardActivationCode } from '@/lib/tokens';
+import { isStagingMode } from '@/lib/staging';
 
 export async function POST(request: Request) {
   try {
@@ -13,13 +16,42 @@ export async function POST(request: Request) {
         { status: 401 }
       );
     }
-    const account = db.findAccountByUserId(auth.user.id);
 
+    const body = await request.json();
+    const { reason } = body;
+    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null;
+    const userAgent = request.headers.get('user-agent') || null;
+
+    if (isPersistentDbMode()) {
+      const result = await pgReplaceCard({
+        userId: auth.user.id,
+        reason,
+        ipAddress,
+        userAgent,
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: 'New replacement health card issued. Previous card and tokens have been revoked.',
+        card: {
+          id: result.card.id,
+          cardNumber: result.card.cardNumber,
+          version: result.card.version,
+          status: result.card.status,
+          expiresAt: result.card.expiresAt,
+        },
+        clientId: result.clientId,
+        activationCode:
+          isStagingMode() || process.env.NODE_ENV !== 'production'
+            ? result.activationCode
+            : undefined,
+      });
+    }
+
+    // Explicit local synthetic demo mode only
+    const account = db.findAccountByUserId(auth.user.id);
     if (!account) {
-      return NextResponse.json(
-        { success: false, error: 'Account not found' },
-        { status: 404 }
-      );
+      return NextResponse.json({ success: false, error: 'Account not found' }, { status: 404 });
     }
 
     const clientId = db.findClientIdByAccountId(account.id);
@@ -31,15 +63,9 @@ export async function POST(request: Request) {
     }
 
     const currentCard = db.findCardByAccountId(account.id);
-    const body = await request.json();
-    const { reason } = body; // 'LOST', 'STOLEN', 'DAMAGED'
-
     if (currentCard) {
-      // 1. Suspend / Revoke old card
       currentCard.status = 'REPLACED';
       db.updateCard(currentCard.id, currentCard);
-
-      // 2. Invalidate all old QR tokens
       db.revokeQrTokensForCard(currentCard.id);
 
       db.logAudit({
@@ -48,13 +74,12 @@ export async function POST(request: Request) {
         action: 'CARD_REVOKED',
         targetResource: 'CARD',
         targetId: currentCard.id,
-        ipAddress: request.headers.get('x-forwarded-for'),
-        userAgent: request.headers.get('user-agent'),
+        ipAddress,
+        userAgent,
         metadata: { reason: reason || 'REPLACEMENT_REQUESTED' },
       });
     }
 
-    // 3. Mint New Replacement Card with same permanent Client ID
     const { code, codeHash } = generateCardActivationCode();
     const newCardNumber = `CRD-${Math.floor(1000 + Math.random() * 9000)}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -70,7 +95,6 @@ export async function POST(request: Request) {
       expiresAt: new Date(Date.now() + 5 * 365 * 24 * 60 * 60 * 1000).toISOString(),
     });
 
-    // 4. Mint New Dynamic QR Token
     const tokenRaw = generateSecureAccessToken();
     const tokenHash = crypto.createHash('sha256').update(tokenRaw).digest('hex');
 
@@ -91,12 +115,12 @@ export async function POST(request: Request) {
       action: 'CARD_GENERATED',
       targetResource: 'CARD',
       targetId: newCard.id,
-      ipAddress: request.headers.get('x-forwarded-for'),
-      userAgent: request.headers.get('user-agent'),
-      metadata: { 
+      ipAddress,
+      userAgent,
+      metadata: {
         cardNumber: newCard.cardNumber,
         replacementFor: currentCard?.cardNumber,
-        clientId: clientId.clientId 
+        clientId: clientId.clientId,
       },
     });
 
@@ -105,12 +129,16 @@ export async function POST(request: Request) {
       message: 'New replacement health card issued. Previous card and tokens have been revoked.',
       card: newCard,
       clientId: clientId.clientId,
-      activationCode: code,
+      activationCode:
+        isStagingMode() || process.env.NODE_ENV !== 'production' ? code : undefined,
     });
   } catch (err: any) {
-    console.error('Card Replacement Error:', err);
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    }
+    console.error('[CARD_REPLACE_ERROR]', err?.message || 'Unexpected error');
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error replacing card' },
+      { success: false, error: 'Unable to replace card right now.' },
       { status: 500 }
     );
   }

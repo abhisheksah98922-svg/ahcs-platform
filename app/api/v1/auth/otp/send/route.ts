@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requestOtp } from '@/lib/auth/otp';
 import { isStagingTestOtpAllowed } from '@/lib/staging';
+import { PersistentDatabaseError } from '@/lib/db/mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await requestOtp(identifier, email);
+    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null;
+    const result = await requestOtp(identifier, email, ipAddress);
 
     if (!result.success) {
       const status = result.cooldownRemaining ? 429 : result.gatewayActive === false ? 503 : 400;
@@ -51,9 +53,15 @@ export async function POST(request: Request) {
       recipient: result.recipient,
     });
   } catch (err: any) {
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
     console.error('OTP Send Error:', err);
     return NextResponse.json(
-      { success: false, error: err?.message || 'Internal server error processing OTP request' },
+      { success: false, error: 'Internal server error processing OTP request' },
       { status: 500 }
     );
   }

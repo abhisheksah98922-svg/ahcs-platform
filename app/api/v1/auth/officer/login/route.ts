@@ -1,7 +1,14 @@
 import { NextResponse } from 'next/server';
-import { verifyOtp } from '@/lib/auth/otp';
+import { verifyOtpAsync } from '@/lib/auth/otp';
 import { db } from '@/lib/db/store';
-import { createSessionForUser, SESSION_COOKIE_NAME } from '@/lib/auth/sessions';
+import {
+  isOfficerRole,
+  isPersistentDbMode,
+  mapRoleFromDb,
+  PersistentDatabaseError,
+} from '@/lib/db/mode';
+import { pgFindUserByIdentifier, pgLogAudit } from '@/lib/db/pg-workflow';
+import { createSessionForUserAsync, SESSION_COOKIE_NAME } from '@/lib/auth/sessions';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,9 +24,8 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Verify OTP
     const cleanMobile = mobileNumber.replace(/[^0-9+]/g, '');
-    const otpResult = verifyOtp(cleanMobile, code);
+    const otpResult = await verifyOtpAsync(cleanMobile, code);
     if (!otpResult.success) {
       return NextResponse.json(
         { success: false, error: otpResult.error || 'Invalid or expired OTP code' },
@@ -27,26 +33,80 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Lookup Officer in database
+    const userAgent = request.headers.get('user-agent') || 'Officer Workstation';
+    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null;
+
+    if (isPersistentDbMode()) {
+      const user = await pgFindUserByIdentifier(cleanMobile, null);
+      if (!user) {
+        return NextResponse.json(
+          { success: false, error: 'ACCESS DENIED: No authorized AHCS Verification Officer account found.' },
+          { status: 403 }
+        );
+      }
+
+      const role = mapRoleFromDb(user.userRoles);
+      if (!isOfficerRole(role)) {
+        return NextResponse.json(
+          { success: false, error: 'ACCESS DENIED: This portal is restricted to designated Verification Officers.' },
+          { status: 403 }
+        );
+      }
+
+      if (!user.isActive) {
+        return NextResponse.json({ success: false, error: 'Account suspended or locked.' }, { status: 403 });
+      }
+
+      const session = await createSessionForUserAsync(user.id, userAgent, ipAddress || undefined);
+
+      await pgLogAudit({
+        actorId: user.id,
+        action: 'OFFICER_PORTAL_LOGIN',
+        entityType: 'User',
+        entityId: user.id,
+        ipAddress,
+        userAgent,
+        metadata: { badgeId: badgeId || 'VO-DUTY-OFFICER' },
+      });
+
+      const response = NextResponse.json({
+        success: true,
+        message: 'Officer authentication successful.',
+        user: {
+          id: user.id,
+          mobileNumber: user.phone,
+          email: user.email,
+          role,
+          badgeId: badgeId || 'VO-DUTY-OFFICER',
+        },
+        redirectTo: '/officer',
+      });
+
+      response.cookies.set({
+        name: SESSION_COOKIE_NAME,
+        value: session.rawToken,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 14 * 24 * 60 * 60,
+      });
+
+      return response;
+    }
+
+    // Explicit local synthetic demo mode only
     const user = db.findUserByMobile(cleanMobile);
     if (!user) {
       return NextResponse.json(
-        { 
-          success: false, 
-          error: 'ACCESS DENIED: No authorized AHCS Verification Officer account found matching this mobile number.' 
-        },
+        { success: false, error: 'ACCESS DENIED: No authorized AHCS Verification Officer account found matching this mobile number.' },
         { status: 403 }
       );
     }
 
-    // 3. Strict Role Verification Gate
-    const isAuthorizedOfficer = user.role === 'VERIFICATION_OFFICER' || user.role === 'SUPER_ADMIN';
-    if (!isAuthorizedOfficer) {
+    if (!isOfficerRole(user.role)) {
       return NextResponse.json(
-        { 
-          success: false, 
-          error: 'ACCESS DENIED: This portal is strictly restricted to designated Verification Officers. Normal citizen accounts cannot access this administrative portal.' 
-        },
+        { success: false, error: 'ACCESS DENIED: This portal is strictly restricted to designated Verification Officers.' },
         { status: 403 }
       );
     }
@@ -58,10 +118,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 4. Create Session
-    const userAgent = request.headers.get('user-agent') || 'Officer Workstation';
-    const ipAddress = request.headers.get('x-forwarded-for') || '127.0.0.1';
-    const session = createSessionForUser(user.id, userAgent, ipAddress);
+    const session = await createSessionForUserAsync(user.id, userAgent, ipAddress || undefined);
 
     db.logAudit({
       actorId: user.id,
@@ -87,7 +144,6 @@ export async function POST(request: Request) {
       redirectTo: '/officer',
     });
 
-    // Set secure HTTP-only cookie
     response.cookies.set({
       name: SESSION_COOKIE_NAME,
       value: session.rawToken,
@@ -95,14 +151,17 @@ export async function POST(request: Request) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 14 * 24 * 60 * 60, // 14 days
+      maxAge: 14 * 24 * 60 * 60,
     });
 
     return response;
   } catch (error: any) {
-    console.error('Officer Login Error:', error);
+    if (error instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.statusCode });
+    }
+    console.error('[OFFICER_LOGIN_ERROR]', error?.message || 'Unexpected error');
     return NextResponse.json(
-      { success: false, error: 'Internal server error during officer authentication' },
+      { success: false, error: 'Unable to authenticate officer right now.' },
       { status: 500 }
     );
   }

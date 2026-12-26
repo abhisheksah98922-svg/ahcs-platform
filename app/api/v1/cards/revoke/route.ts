@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
+import { isOfficerRole, isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgRevokeCard } from '@/lib/db/pg-workflow';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,8 +24,35 @@ export async function POST(request: Request) {
     }
 
     const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : 'USER_REQUESTED';
-    const isStaff = auth.user.role === 'VERIFICATION_OFFICER' || auth.user.role === 'SUPER_ADMIN' || auth.user.role === 'ADMIN';
+    const isStaff = isOfficerRole(auth.user.role);
+    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null;
+    const userAgent = request.headers.get('user-agent') || null;
 
+    if (isPersistentDbMode()) {
+      const result = await pgRevokeCard({
+        actorUserId: auth.user.id,
+        isStaff,
+        cardId: body.cardId,
+        reason,
+        ipAddress,
+        userAgent,
+      });
+
+      return NextResponse.json({
+        success: true,
+        alreadyRevoked: result.alreadyRevoked,
+        message: result.alreadyRevoked
+          ? 'Card is already revoked.'
+          : 'Health card and associated QR verification tokens have been permanently revoked.',
+        card: {
+          id: result.card.id,
+          cardNumber: result.card.cardNumber,
+          status: result.card.status,
+        },
+      });
+    }
+
+    // Explicit local synthetic demo mode only
     let targetCard = body.cardId ? db.findCardById(body.cardId) : undefined;
     if (!targetCard && !body.cardId) {
       const ownAccount = db.findAccountByUserId(auth.user.id);
@@ -31,10 +60,7 @@ export async function POST(request: Request) {
     }
 
     if (!targetCard) {
-      return NextResponse.json(
-        { success: false, error: 'Target health card not found.' },
-        { status: 404 }
-      );
+      return NextResponse.json({ success: false, error: 'Target health card not found.' }, { status: 404 });
     }
 
     const targetAccount = db.findAccountById(targetCard.accountId);
@@ -67,8 +93,8 @@ export async function POST(request: Request) {
       action: 'CARD_REVOKED',
       targetResource: 'CARD',
       targetId: targetCard.id,
-      ipAddress: request.headers.get('x-forwarded-for'),
-      userAgent: request.headers.get('user-agent'),
+      ipAddress,
+      userAgent,
       metadata: { reason, cardNumber: targetCard.cardNumber, revokedByOwner: isOwner },
     });
 
@@ -78,9 +104,12 @@ export async function POST(request: Request) {
       card: { id: targetCard.id, cardNumber: targetCard.cardNumber, status: 'REVOKED' },
     });
   } catch (err: any) {
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    }
     console.error('[CARD_REVOKE_ERROR]', err?.message || 'Revoke error');
     return NextResponse.json(
-      { success: false, error: 'Internal server error revoking card.' },
+      { success: false, error: 'Unable to revoke card right now.' },
       { status: 500 }
     );
   }

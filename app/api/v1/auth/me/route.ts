@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
+import { isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgGetFullMemberState } from '@/lib/db/pg-workflow';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +18,25 @@ export async function GET() {
       });
     }
 
-    // Refresh related entities from DB
+    if (isPersistentDbMode()) {
+      const state = await pgGetFullMemberState(auth.user.id);
+      if (!state) {
+        return NextResponse.json({
+          success: false,
+          authenticated: false,
+          user: null,
+        });
+      }
+      return NextResponse.json({
+        success: true,
+        authenticated: true,
+        persistenceMode: 'postgresql',
+        ...state,
+        emergencyProfile: null,
+      });
+    }
+
+    // Explicit local synthetic demo mode only
     const account = db.findAccountByUserId(auth.user.id);
     const profile = account ? db.findProfileByAccountId(account.id) : null;
     const clientId = account ? db.findClientIdByAccountId(account.id) : null;
@@ -28,6 +48,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       authenticated: true,
+      persistenceMode: 'local_synthetic_demo',
       user: {
         id: auth.user.id,
         mobileNumber: auth.user.mobileNumber,
@@ -44,9 +65,12 @@ export async function GET() {
       emergencyProfile,
     });
   } catch (err: any) {
-    console.error('Auth Me Error:', err);
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    }
+    console.error('[AUTH_ME_ERROR]', err?.message || 'Unexpected error');
     return NextResponse.json(
-      { success: false, error: 'Internal server error checking session' },
+      { success: false, error: 'Unable to check authenticated session.' },
       { status: 500 }
     );
   }

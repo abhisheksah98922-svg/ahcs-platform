@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
+import { isOfficerRole, isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgOfficerDecision } from '@/lib/db/pg-workflow';
 import { generateAhcsClientId } from '@/lib/client-id';
 import { generateSecureAccessToken, generateCardActivationCode } from '@/lib/tokens';
 import { sendApplicationApprovedEmail, sendApplicationRejectedEmail } from '@/lib/email/mailer';
@@ -11,9 +13,7 @@ export async function POST(request: Request) {
   try {
     const auth = await getCurrentUser();
 
-    // Verify officer privileges
-    const isOfficer = auth && (auth.user.role === 'VERIFICATION_OFFICER' || auth.user.role === 'SUPER_ADMIN');
-    if (!isOfficer) {
+    if (!auth || !isOfficerRole(auth.user.role)) {
       return NextResponse.json(
         { success: false, error: 'FORBIDDEN: Only authorized verification officers can approve or reject profiles' },
         { status: 403 }
@@ -30,6 +30,38 @@ export async function POST(request: Request) {
       );
     }
 
+    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null;
+    const userAgent = request.headers.get('user-agent') || null;
+
+    if (isPersistentDbMode()) {
+      const result = await pgOfficerDecision({
+        officerUserId: auth.user.id,
+        verificationRequestId,
+        decision,
+        notes,
+        rejectionReason: body.rejectionReason,
+        ipAddress,
+        userAgent,
+      });
+
+      if (result.status === 'APPROVED') {
+        return NextResponse.json({
+          success: true,
+          ...result,
+          activationCode:
+            isStagingMode() || process.env.NODE_ENV !== 'production'
+              ? result.activationCode
+              : undefined,
+        });
+      }
+
+      return NextResponse.json({
+        success: true,
+        ...result,
+      });
+    }
+
+    // Explicit local synthetic demo mode only
     const verifReq = db.findVerificationRequestById(verificationRequestId);
     if (!verifReq) {
       return NextResponse.json(
@@ -46,7 +78,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Strict Production Rule 11: NO "APPROVE YOURSELF"
     if (account.userId === auth.user.id) {
       return NextResponse.json(
         {
@@ -57,7 +88,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Process Decision
     if (decision === 'REJECT') {
       const finalReason = (body.rejectionReason || body.notes || notes || '').trim();
       if (!finalReason) {
@@ -72,7 +102,6 @@ export async function POST(request: Request) {
       verifReq.reviewedAt = new Date().toISOString();
       db.updateAccountState(account.id, 'REGISTERED');
 
-      // 1. Dispatch In-App Notification to Citizen
       db.createNotification({
         userId: account.userId,
         title: 'KYC Verification Application Rejected',
@@ -81,14 +110,13 @@ export async function POST(request: Request) {
         channel: 'IN_APP',
       });
 
-      // 2. Dispatch real email to Citizen via Gmail SMTP
       const targetUser = db.findUserById(account.userId);
       const citizenProfile = db.findProfileByAccountId(account.id);
       if (targetUser?.email) {
         sendApplicationRejectedEmail(targetUser.email, {
           fullName: citizenProfile?.fullName || 'Applicant',
           reason: finalReason,
-        }).catch(err => console.error('[EMAIL_REJECT_NOTICE]', err));
+        }).catch(() => {});
       }
 
       db.logAudit({
@@ -97,9 +125,9 @@ export async function POST(request: Request) {
         action: 'DOCUMENT_REJECTED',
         targetResource: 'VERIFICATION_REQUEST',
         targetId: verifReq.id,
-        ipAddress: request.headers.get('x-forwarded-for'),
-        userAgent: request.headers.get('user-agent'),
-        metadata: { rejectionReason: finalReason, recipientContact: targetUser?.email || targetUser?.mobileNumber || 'Citizen' },
+        ipAddress,
+        userAgent,
+        metadata: { rejectionReason: finalReason },
       });
 
       return NextResponse.json({
@@ -122,37 +150,28 @@ export async function POST(request: Request) {
         action: 'CORRECTION_REQUESTED',
         targetResource: 'VERIFICATION_REQUEST',
         targetId: verifReq.id,
-        ipAddress: request.headers.get('x-forwarded-for'),
-        userAgent: request.headers.get('user-agent'),
+        ipAddress,
+        userAgent,
         metadata: { notes },
       });
 
       return NextResponse.json({ success: true, status: 'CORRECTION_REQUIRED' });
     }
 
-    // Idempotency guard: prevent repeated approvals / duplicate issuance
     if (verifReq.status === 'VERIFIED') {
       return NextResponse.json(
-        {
-          success: false,
-          error: 'This verification request has already been approved. Duplicate issuance is blocked.',
-        },
+        { success: false, error: 'This verification request has already been approved. Duplicate issuance is blocked.' },
         { status: 409 }
       );
     }
 
     if (decision === 'APPROVE' && verifReq.status === 'REJECTED') {
       return NextResponse.json(
-        {
-          success: false,
-          error: 'Rejected applications cannot be approved directly. Applicant must resubmit with updated information.',
-        },
+        { success: false, error: 'Rejected applications cannot be approved directly. Applicant must resubmit.' },
         { status: 409 }
       );
     }
 
-    // --- APPROVAL WORKFLOW (ATOMIC ISSUANCE) ---
-    // Rule: Duplicate check must not be CONFIRMED_DUPLICATE
     if (verifReq.duplicateCheckResult === 'CONFIRMED_DUPLICATE') {
       return NextResponse.json(
         { success: false, error: 'Cannot approve profile: Confirmed duplicate account detected' },
@@ -160,29 +179,22 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Mark verification as VERIFIED
     verifReq.status = 'VERIFIED';
     verifReq.reviewNotes = notes || 'Approved by verification officer';
     verifReq.reviewedAt = new Date().toISOString();
 
-    // 2. Mark submitted documents verified
     const docs = db.getDocumentsByRequestId(verifReq.id);
-    docs.forEach(doc => {
+    docs.forEach((doc) => {
       doc.status = 'VERIFIED';
       doc.verifiedBy = auth.user.id;
       doc.verifiedAt = new Date().toISOString();
     });
 
-    // 3. Mark Profile blood group source as DOCUMENT_VERIFIED
     const profile = db.findProfileByAccountId(account.id);
-    if (profile) {
-      profile.bloodGroupSource = 'DOCUMENT_VERIFIED';
-    }
+    if (profile) profile.bloodGroupSource = 'DOCUMENT_VERIFIED';
 
-    // 4. Update account to APPROVED_FOR_ID_GENERATION
     db.updateAccountState(account.id, 'APPROVED_FOR_ID_GENERATION');
 
-    // 5. Generate Permanent Client ID (Transactional generation)
     let clientIdRecord = db.findClientIdByAccountId(account.id);
     if (!clientIdRecord) {
       let attempts = 0;
@@ -192,16 +204,13 @@ export async function POST(request: Request) {
         try {
           clientIdRecord = db.createClientId(account.id, clientId, checksum);
           break;
-        } catch (e) {
-          // Retry on collision
+        } catch {
+          // retry
         }
       }
-      if (!clientIdRecord) {
-        throw new Error('Failed to mint unique Client ID after multiple attempts');
-      }
+      if (!clientIdRecord) throw new Error('Failed to mint unique Client ID after multiple attempts');
     }
 
-    // 6. Generate Health Card in PENDING_ACTIVATION
     let card = db.findCardByAccountId(account.id);
     let rawActivationCode = '';
     let tokenRaw = '';
@@ -220,10 +229,9 @@ export async function POST(request: Request) {
         activationCodeHash: codeHash,
         activatedAt: null,
         activatedByUserId: null,
-        expiresAt: new Date(Date.now() + 5 * 365 * 24 * 60 * 60 * 1000).toISOString(), // 5-year validity
+        expiresAt: new Date(Date.now() + 5 * 365 * 24 * 60 * 60 * 1000).toISOString(),
       });
 
-      // 7. Mint Dynamic 256-bit QR Token
       tokenRaw = generateSecureAccessToken();
       const tokenHash = crypto.createHash('sha256').update(tokenRaw).digest('hex');
 
@@ -239,38 +247,24 @@ export async function POST(request: Request) {
       });
     }
 
-    // 8. Log Audit Records
     db.logAudit({
       actorId: auth.user.id,
       actorRole: auth.user.role,
       action: 'PROFILE_APPROVED',
       targetResource: 'ACCOUNT',
       targetId: account.id,
-      ipAddress: request.headers.get('x-forwarded-for'),
-      userAgent: request.headers.get('user-agent'),
+      ipAddress,
+      userAgent,
       metadata: { clientId: clientIdRecord.clientId, cardNumber: card.cardNumber },
     });
 
-    db.logAudit({
-      actorId: auth.user.id,
-      actorRole: auth.user.role,
-      action: 'CLIENT_ID_GENERATED',
-      targetResource: 'CLIENT_ID',
-      targetId: clientIdRecord.id,
-      ipAddress: request.headers.get('x-forwarded-for'),
-      userAgent: request.headers.get('user-agent'),
-      metadata: { clientId: clientIdRecord.clientId },
-    });
-
-    // 9. Dispatch Real Approval Email to Citizen via Gmail SMTP
     const targetUser = db.findUserById(account.userId);
-    const citizenProfile = db.findProfileByAccountId(account.id);
     if (targetUser?.email) {
       sendApplicationApprovedEmail(targetUser.email, {
-        fullName: citizenProfile?.fullName || 'Citizen',
+        fullName: profile?.fullName || 'Citizen',
         clientId: clientIdRecord.clientId,
         cardNumber: card.cardNumber,
-      }).catch(err => console.error('[EMAIL_APPROVE_NOTICE]', err));
+      }).catch(() => {});
     }
 
     return NextResponse.json({
@@ -282,18 +276,19 @@ export async function POST(request: Request) {
         cardNumber: card.cardNumber,
         status: card.status,
       },
-      qrToken: {
-        token: tokenRaw,
-      },
+      qrToken: { token: tokenRaw },
       activationCode:
         isStagingMode() || process.env.NODE_ENV !== 'production'
           ? rawActivationCode || undefined
           : undefined,
     });
   } catch (err: any) {
-    console.error('Officer Decision Error:', err);
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    }
+    console.error('[OFFICER_DECISION_ERROR]', err?.message || 'Unexpected error');
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error processing officer decision' },
+      { success: false, error: 'Unable to process officer decision right now.' },
       { status: 500 }
     );
   }

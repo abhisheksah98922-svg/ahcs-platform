@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
+import { isOfficerRole, isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgGetPendingVerificationQueue } from '@/lib/db/pg-workflow';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,18 +10,19 @@ export async function GET() {
   try {
     const auth = await getCurrentUser();
 
-    // Verify officer/admin authorization
-    if (!auth || (auth.user.role !== 'VERIFICATION_OFFICER' && auth.user.role !== 'SUPER_ADMIN' && auth.user.role !== 'ADMIN')) {
+    if (!auth || !isOfficerRole(auth.user.role)) {
       return NextResponse.json(
-        { 
-          success: false, 
-          error: 'FORBIDDEN: Verification Officer access required. Please login with an officer credential.' 
+        {
+          success: false,
+          error: 'FORBIDDEN: Verification Officer access required. Please login with an officer credential.',
         },
         { status: 403 }
       );
     }
 
-    const queue = db.getPendingVerificationQueue();
+    const queue = isPersistentDbMode()
+      ? await pgGetPendingVerificationQueue()
+      : db.getPendingVerificationQueue();
 
     return NextResponse.json({
       success: true,
@@ -32,9 +35,12 @@ export async function GET() {
       tickets: queue,
     });
   } catch (err: any) {
-    console.error('Officer Queue Error:', err);
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    }
+    console.error('[OFFICER_QUEUE_ERROR]', err?.message || 'Unexpected error');
     return NextResponse.json(
-      { success: false, error: 'Internal server error fetching officer queue' },
+      { success: false, error: 'Unable to fetch verification queue right now.' },
       { status: 500 }
     );
   }

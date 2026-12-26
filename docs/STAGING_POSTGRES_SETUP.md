@@ -16,6 +16,7 @@ In **Vercel → Project Settings → Environment Variables**, add the following 
 | Variable | Value |
 |---|---|
 | `DATABASE_URL` | Your isolated `ahcs-staging` Postgres connection string |
+| `AHCS_PERSISTENCE_MODE` | `postgres` (enforces fail-closed DB mode with zero JSON fallback) |
 | `AHCS_STAGING_MODE` | `true` |
 | `STAGING_TEST_OTP_ALLOWLIST` | `+919000000101,applicant.staging@ahcs.invalid,+919000000901,officer.staging@ahcs.invalid` |
 | `STAGING_EPHEMERAL_SECRET` | Random 64-char hex secret generated exclusively for staging |
@@ -23,18 +24,19 @@ In **Vercel → Project Settings → Environment Variables**, add the following 
 | `PEPPER_SECRET` | Random 32-char hex secret generated exclusively for staging |
 | `NEXT_PUBLIC_APP_URL` | Your Vercel Preview URL (e.g. `https://<preview>.vercel.app`) |
 
-## 3. Push Schema & Seed Synthetic Data
+## 3. Apply Versioned Migration & Seed Synthetic Data
 
 Run locally against the staging database URL (never production):
 
 ```bash
 export DATABASE_URL="postgresql://...ahcs_staging..."
+export AHCS_CONFIRM_STAGING_DB="YES_ISOLATED_STAGING"
 npx prisma generate
-npx prisma db push
+npx prisma migrate deploy
 node scripts/seed_postgres_staging.mjs
 ```
 
-The seed script is **idempotent** and strictly refuses to execute when `VERCEL_ENV === 'production'`.
+The seed script is **idempotent**, refuses production environments/hostnames, and requires `AHCS_CONFIRM_STAGING_DB=YES_ISOLATED_STAGING` for remote hosts.
 
 It provisions:
 - Synthetic Verification Officer: `+919000000901` (`STG-VO-01`)

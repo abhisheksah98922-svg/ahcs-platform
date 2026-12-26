@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { db } from '@/lib/db/store';
 import { checkRateLimit, RATE_LIMIT_RULES } from '@/lib/security/rate-limiter';
 import { normalizeVerificationInput } from '@/lib/verification/helpers';
+import { isPersistentDbMode, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgVerifyPublicReference } from '@/lib/db/pg-workflow';
 import { isStagingMode } from '@/lib/staging';
 
 export const dynamic = 'force-dynamic';
@@ -12,6 +14,9 @@ const VerifyPayloadSchema = z.object({
   clientId: z.string().optional(),
   token: z.string().optional(),
 });
+
+const PUBLIC_DISCLAIMER =
+  'Verification reflects private AHCS platform status only. No personal or medical details are shown publicly. Not a government ID or insurance card.';
 
 export async function POST(req: NextRequest) {
   try {
@@ -33,11 +38,7 @@ export async function POST(req: NextRequest) {
       rawBody = await req.json();
     } catch {
       return NextResponse.json(
-        {
-          valid: false,
-          status: 'INVALID_FORMAT',
-          message: 'Malformed request body.',
-        },
+        { valid: false, status: 'INVALID_FORMAT', message: 'Malformed request body.' },
         { status: 400 }
       );
     }
@@ -45,11 +46,7 @@ export async function POST(req: NextRequest) {
     const parsed = VerifyPayloadSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(
-        {
-          valid: false,
-          status: 'INVALID_FORMAT',
-          message: 'Invalid verification request.',
-        },
+        { valid: false, status: 'INVALID_FORMAT', message: 'Invalid verification request.' },
         { status: 400 }
       );
     }
@@ -58,11 +55,7 @@ export async function POST(req: NextRequest) {
     const check = normalizeVerificationInput(candidate);
     if (!check.valid) {
       return NextResponse.json(
-        {
-          valid: false,
-          status: 'INVALID_FORMAT',
-          message: check.reason,
-        },
+        { valid: false, status: 'INVALID_FORMAT', message: check.reason },
         { status: 400 }
       );
     }
@@ -70,73 +63,37 @@ export async function POST(req: NextRequest) {
     const normalized = check.value;
     const upper = normalized.toUpperCase();
 
-    // 1. Attempt PostgreSQL lookup only when DATABASE_URL is actually configured
-    if (process.env.DATABASE_URL) {
+    // 1. STRICT PERSISTENT POSTGRESQL MODE — typed Prisma, hashed opaque token, zero JSON fallback
+    if (isPersistentDbMode()) {
       try {
-        const { prisma: basePrisma } = await import('@/lib/db/prisma');
-        const prisma = basePrisma as any;
-
-        let clientIdRecord = await prisma.clientId.findUnique({
-          where: { clientId: upper },
-          include: {
-            account: {
-              include: { cards: true },
+        const result = await pgVerifyPublicReference(normalized);
+        if (!result.found) {
+          return NextResponse.json(
+            {
+              valid: false,
+              status: 'NOT_FOUND',
+              message: 'No active or registered AHCS credential matches the provided reference.',
             },
-          },
+            { status: 404 }
+          );
+        }
+
+        return NextResponse.json({
+          valid: result.valid,
+          status: result.status,
+          cardType: 'PRIVATE_HEALTH_CARD',
+          issuedAt: result.issuedAt,
+          expiresAt: result.expiresAt,
+          disclaimer: PUBLIC_DISCLAIMER,
         });
-
-        if (!clientIdRecord) {
-          const qrRecord = await prisma.qrToken.findUnique({
-            where: { token: normalized },
-            include: {
-              card: {
-                include: {
-                  account: {
-                    include: {
-                      clientId: true,
-                      cards: true,
-                    },
-                  },
-                },
-              },
-            },
-          });
-
-          if (qrRecord?.card?.account?.clientId) {
-            clientIdRecord = {
-              ...qrRecord.card.account.clientId,
-              account: qrRecord.card.account,
-            };
-          }
+      } catch (err) {
+        if (err instanceof PersistentDatabaseError) {
+          return NextResponse.json(
+            { valid: false, status: 'TEMPORARILY_UNAVAILABLE', message: err.message },
+            { status: err.statusCode }
+          );
         }
-
-        if (clientIdRecord) {
-          const cards = clientIdRecord.account?.cards || [];
-          const activeCard = cards.find((c: any) => c.status === 'ACTIVE') || cards[0];
-          const isRevoked = !clientIdRecord.isActive || (activeCard && activeCard.status === 'REVOKED');
-          const isExpired = activeCard?.expiresAt && new Date(activeCard.expiresAt) < new Date();
-          const computedStatus = isRevoked
-            ? 'REVOKED'
-            : isExpired
-              ? 'EXPIRED'
-              : activeCard?.status === 'SUSPENDED'
-                ? 'SUSPENDED'
-                : 'ACTIVE';
-
-          // Status-only public response: ZERO personal names, initials, DOB, phone, or medical details
-          return NextResponse.json({
-            valid: computedStatus === 'ACTIVE',
-            status: computedStatus,
-            cardType: 'PRIVATE_HEALTH_CARD',
-            issuedAt: activeCard?.createdAt || clientIdRecord.issuedAt || null,
-            expiresAt: activeCard?.expiresAt || null,
-            disclaimer:
-              'Verification reflects private AHCS platform status only. No personal or medical details are shown publicly. Not a government ID or insurance card.',
-          });
-        }
-      } catch (dbError) {
-        // Log without sensitive input and fall through cleanly to store or 503
-        console.error('[VERIFY_DB_UNAVAILABLE]', dbError instanceof Error ? dbError.message : 'DB error');
+        console.error('[VERIFY_DB_UNAVAILABLE]', err instanceof Error ? err.message : 'DB error');
         return NextResponse.json(
           {
             valid: false,
@@ -148,7 +105,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. Local / isolated staging store check (never runs against production seed data)
+    // 2. Explicit local synthetic demo mode ONLY (never reached when DATABASE_URL is configured)
     if (process.env.NODE_ENV !== 'production' || isStagingMode()) {
       const qr = db.findQrTokenByRawIncludingRevoked(normalized);
       let localCard = qr ? db.findCardById(qr.cardId) : undefined;
@@ -172,13 +129,11 @@ export async function POST(req: NextRequest) {
           cardType: 'PRIVATE_HEALTH_CARD',
           issuedAt: localCard.createdAt || null,
           expiresAt: null,
-          disclaimer:
-            'Verification reflects private AHCS platform status only. No personal or medical details are shown publicly. Not a government ID or insurance card.',
+          disclaimer: PUBLIC_DISCLAIMER,
         });
       }
     }
 
-    // 3. Unknown reference — clean 404 NOT_FOUND (never 500)
     return NextResponse.json(
       {
         valid: false,

@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
-import { verifyOtp } from '@/lib/auth/otp';
+import { verifyOtpAsync } from '@/lib/auth/otp';
 import { db } from '@/lib/db/store';
-import { createSessionForUser, SESSION_COOKIE_NAME } from '@/lib/auth/sessions';
+import { isPersistentDbMode, mapRoleFromDb, PersistentDatabaseError } from '@/lib/db/mode';
+import { pgFindOrCreateUserForOtp, pgGetFullMemberState } from '@/lib/db/pg-workflow';
+import { createSessionForUserAsync, SESSION_COOKIE_NAME } from '@/lib/auth/sessions';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,8 +23,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Verify OTP
-    const otpResult = verifyOtp(identifier, code);
+    const otpResult = await verifyOtpAsync(identifier, code);
     if (!otpResult.success) {
       return NextResponse.json(
         { success: false, error: otpResult.error },
@@ -30,8 +31,52 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Find or Create User
+    const userAgent = request.headers.get('user-agent') || undefined;
+    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || undefined;
     const cleanMobile = mobileNumber ? mobileNumber.replace(/[^0-9+]/g, '') : '';
+
+    if (isPersistentDbMode()) {
+      const { user, isNewUser } = await pgFindOrCreateUserForOtp({
+        mobileNumber: cleanMobile || null,
+        email: email || null,
+        ipAddress: ipAddress || null,
+        userAgent: userAgent || null,
+      });
+
+      const { rawToken, expiresAt } = await createSessionForUserAsync(user.id, userAgent, ipAddress);
+      const state = await pgGetFullMemberState(user.id);
+
+      const response = NextResponse.json({
+        success: true,
+        isNewUser,
+        user: {
+          id: user.id,
+          mobileNumber: user.phone,
+          email: user.email,
+          role: mapRoleFromDb(user.userRoles),
+          status: user.isActive ? 'ACTIVE' : 'SUSPENDED',
+        },
+        account: state?.account || null,
+        profile: state?.profile || null,
+        clientId: state?.clientId || null,
+        card: state?.card || null,
+        sessionExpiresAt: expiresAt,
+      });
+
+      response.cookies.set({
+        name: SESSION_COOKIE_NAME,
+        value: rawToken,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 14 * 24 * 60 * 60,
+      });
+
+      return response;
+    }
+
+    // Explicit local synthetic demo mode only
     let user = cleanMobile ? db.findUserByMobile(cleanMobile) : null;
     if (!user && email) {
       user = db.findUserByEmail(email);
@@ -51,8 +96,6 @@ export async function POST(request: Request) {
         googleSub: null,
       });
       isNewUser = true;
-
-      // Automatically create healthcare account
       db.createAccount(user.id);
 
       db.logAudit({
@@ -61,12 +104,11 @@ export async function POST(request: Request) {
         action: 'ACCOUNT_CREATED',
         targetResource: 'USER',
         targetId: user.id,
-        ipAddress: request.headers.get('x-forwarded-for'),
-        userAgent: request.headers.get('user-agent'),
-        metadata: { mobile: cleanMobile, email },
+        ipAddress: ipAddress || null,
+        userAgent: userAgent || null,
+        metadata: { method: email ? 'EMAIL_OTP' : 'MOBILE_OTP' },
       });
     } else {
-      // Update email if provided now and not set
       if (email && !user.email) {
         db.updateUser(user.id, {
           email,
@@ -80,18 +122,13 @@ export async function POST(request: Request) {
         action: 'LOGIN',
         targetResource: 'USER',
         targetId: user.id,
-        ipAddress: request.headers.get('x-forwarded-for'),
-        userAgent: request.headers.get('user-agent'),
-        metadata: { method: email ? 'GMAIL_OTP' : 'MOBILE_OTP' },
+        ipAddress: ipAddress || null,
+        userAgent: userAgent || null,
+        metadata: { method: email ? 'EMAIL_OTP' : 'MOBILE_OTP' },
       });
     }
 
-    // 3. Create Session Token
-    const userAgent = request.headers.get('user-agent') || undefined;
-    const ipAddress = request.headers.get('x-forwarded-for') || undefined;
-    const { rawToken, expiresAt } = createSessionForUser(user.id, userAgent, ipAddress);
-
-    // 4. Return response with HttpOnly cookie
+    const { rawToken, expiresAt } = await createSessionForUserAsync(user.id, userAgent, ipAddress);
     const account = db.findAccountByUserId(user.id);
     const profile = account ? db.findProfileByAccountId(account.id) : null;
     const clientId = account ? db.findClientIdByAccountId(account.id) : null;
@@ -121,14 +158,17 @@ export async function POST(request: Request) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 14 * 24 * 60 * 60, // 14 days
+      maxAge: 14 * 24 * 60 * 60,
     });
 
     return response;
   } catch (err: any) {
-    console.error('OTP Verify Error:', err);
+    if (err instanceof PersistentDatabaseError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    }
+    console.error('[OTP_VERIFY_ERROR]', err?.message || 'Unexpected error');
     return NextResponse.json(
-      { success: false, error: err?.message || 'Internal server error verifying OTP' },
+      { success: false, error: 'Unable to verify OTP right now.' },
       { status: 500 }
     );
   }

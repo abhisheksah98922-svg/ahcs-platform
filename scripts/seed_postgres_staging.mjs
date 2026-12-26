@@ -1,26 +1,59 @@
+import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 
 /**
  * Idempotent PostgreSQL Staging Seed Script
- * Populates ONLY synthetic, clearly labeled [STAGING DEMO] records.
- * Strictly refuses to run in production (`VERCEL_ENV === 'production'`).
+ * Strictly refuses to run against production or unconfirmed databases.
  */
-if (process.env.VERCEL_ENV === 'production') {
-  console.error('REFUSED: Staging seed script must NEVER run in production.');
-  process.exit(1);
+function assertSafeStagingEnvironment() {
+  if (process.env.VERCEL_ENV === 'production') {
+    throw new Error('REFUSED: Staging seed script must NEVER run in Vercel production.');
+  }
+
+  if (process.env.NODE_ENV === 'production' && process.env.AHCS_STAGING_MODE !== 'true') {
+    throw new Error('REFUSED: NODE_ENV=production requires explicit AHCS_STAGING_MODE=true.');
+  }
+
+  const dbUrl = process.env.DATABASE_URL?.trim();
+  if (!dbUrl) {
+    throw new Error('ERROR: DATABASE_URL is required to seed the isolated staging PostgreSQL database.');
+  }
+
+  // Heuristic guard against accidentally pointing at a live/prod DB URL
+  let parsed;
+  try {
+    parsed = new URL(dbUrl);
+  } catch {
+    throw new Error('ERROR: DATABASE_URL is not a valid URL.');
+  }
+
+  const dbName = (parsed.pathname || '').replace(/^\//, '').toLowerCase();
+  const host = parsed.hostname.toLowerCase();
+  const looksProduction =
+    dbName.includes('prod') ||
+    host.includes('prod') ||
+    host === 'ahcs.in' ||
+    dbName === 'ahcs_production';
+
+  if (looksProduction) {
+    throw new Error(`REFUSED: DATABASE_URL target (${host}/${dbName}) looks like a production database.`);
+  }
+
+  const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (!isLocal && process.env.AHCS_CONFIRM_STAGING_DB !== 'YES_ISOLATED_STAGING') {
+    throw new Error(
+      'REFUSED: Remote DATABASE_URL requires explicit AHCS_CONFIRM_STAGING_DB=YES_ISOLATED_STAGING confirmation.'
+    );
+  }
 }
 
-if (!process.env.DATABASE_URL) {
-  console.error('ERROR: DATABASE_URL is required to seed the staging PostgreSQL database.');
-  process.exit(1);
-}
+assertSafeStagingEnvironment();
 
 const prisma = new PrismaClient();
 
 async function main() {
   console.log('Seeding isolated AHCS staging PostgreSQL database...');
 
-  // 1. Organization (Verification Center)
   const org = await prisma.organization.upsert({
     where: { code: 'AHCS-STG-VC01' },
     update: {},
@@ -36,12 +69,14 @@ async function main() {
     },
   });
 
-  // 2. Synthetic Verification Officer (+919000000901)
+  // Synthetic Verification Officer (+919000000901)
   const officer = await prisma.user.upsert({
     where: { phone: '+919000000901' },
     update: { isActive: true, phoneVerifiedAt: new Date() },
     create: {
       phone: '+919000000901',
+      email: 'officer.staging@ahcs.invalid',
+      emailVerifiedAt: new Date(),
       phoneVerifiedAt: new Date(),
       isActive: true,
     },
@@ -60,12 +95,14 @@ async function main() {
     });
   }
 
-  // 3. Synthetic Applicant (+919000000101)
+  // Synthetic Applicant (+919000000101)
   const applicant = await prisma.user.upsert({
     where: { phone: '+919000000101' },
     update: { isActive: true, phoneVerifiedAt: new Date() },
     create: {
       phone: '+919000000101',
+      email: 'applicant.staging@ahcs.invalid',
+      emailVerifiedAt: new Date(),
       phoneVerifiedAt: new Date(),
       isActive: true,
     },
@@ -99,8 +136,31 @@ async function main() {
       pincode: '560001',
       emergencyContactName: 'Priya Demo Contact',
       emergencyContactPhone: '+919000000102',
+      emergencyContactRelation: 'Sister',
     },
   });
+
+  const existingDoc = await prisma.identityDocument.findFirst({
+    where: { profileId: profile.id },
+  });
+  if (!existingDoc) {
+    const docHash = crypto
+      .createHash('sha256')
+      .update('staging-synthetic-doc-0001')
+      .digest('hex');
+    await prisma.identityDocument.create({
+      data: {
+        profileId: profile.id,
+        docType: 'PAN_CARD',
+        documentNumberMasked: 'XXXX-XXXX-0101',
+        documentNumberHash: docHash,
+        storagePath: 'staging-synthetic/applicant-demo-doc.pdf',
+        mimeType: 'application/pdf',
+        fileSizeBytes: 0,
+        status: 'PENDING',
+      },
+    });
+  }
 
   await prisma.verificationCase.upsert({
     where: { profileId: profile.id },
@@ -113,7 +173,6 @@ async function main() {
     },
   });
 
-  // 4. Two distinct [STAGING DEMO] Healthcare Facilities (no duplicates)
   await prisma.provider.upsert({
     where: { registrationNumber: 'STG-KA-CLN-0001' },
     update: {},
@@ -156,7 +215,6 @@ async function main() {
     },
   });
 
-  // 5. Draft Membership Plans (unpriced pending owner approval)
   const plans = [
     { code: 'AHCS-PLAN-ESSENTIAL', name: 'Essential (Draft)', tier: 'INDIVIDUAL', pricePaise: 0, durationMonths: 12 },
     { code: 'AHCS-PLAN-FAMILY', name: 'Family (Draft)', tier: 'FAMILY', pricePaise: 0, durationMonths: 12 },
@@ -179,7 +237,7 @@ async function main() {
 
 main()
   .catch((err) => {
-    console.error('Staging seed failed:', err);
+    console.error('Staging seed failed:', err?.message || err);
     process.exit(1);
   })
   .finally(async () => {

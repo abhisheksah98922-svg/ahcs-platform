@@ -1,9 +1,14 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import { db } from '../db/store';
-import { prisma as basePrisma } from '../db/prisma';
+import { prisma } from '../db/prisma';
+import {
+  isPersistentDbMode,
+  mapRoleFromDb,
+  PersistentDatabaseError,
+} from '../db/mode';
+import { pgCreateSession } from '../db/pg-workflow';
 import { isStagingMode, createStagingSignedToken, verifyStagingSignedToken } from '../staging';
-const prisma = basePrisma as any;
 import { UserRecord, UserSessionRecord, Role, AccountRecord, ProfileRecord, ClientIdRecord, CardRecord } from '../db/types';
 
 export const SESSION_COOKIE_NAME = 'ahcs_session';
@@ -17,12 +22,16 @@ export function createSessionForUser(userId: string, userAgent?: string, ipAddre
   rawToken: string;
   expiresAt: string;
 } {
-  // In isolated staging preview without PostgreSQL, issue a signed staging token
-  // so every stateless serverless preview function recognizes the synthetic test session.
-  const rawToken =
-    isStagingMode() && !process.env.DATABASE_URL
-      ? createStagingSignedToken(userId, SESSION_TTL_MS)
-      : crypto.randomBytes(32).toString('hex');
+  if (isPersistentDbMode()) {
+    throw new PersistentDatabaseError(
+      'Synchronous session creation is forbidden in persistent PostgreSQL mode. Use createSessionForUserAsync.',
+      500,
+      'SYNC_SESSION_FORBIDDEN'
+    );
+  }
+  const rawToken = isStagingMode()
+    ? createStagingSignedToken(userId, SESSION_TTL_MS)
+    : crypto.randomBytes(32).toString('hex');
   const sessionTokenHash = hashSessionToken(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
 
@@ -36,6 +45,30 @@ export function createSessionForUser(userId: string, userAgent?: string, ipAddre
   });
 
   return { rawToken, expiresAt };
+}
+
+export async function createSessionForUserAsync(
+  userId: string,
+  userAgent?: string,
+  ipAddress?: string
+): Promise<{ rawToken: string; expiresAt: string }> {
+  if (!isPersistentDbMode()) {
+    return createSessionForUser(userId, userAgent, ipAddress);
+  }
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const sessionTokenHash = hashSessionToken(rawToken);
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+
+  await pgCreateSession({
+    userId,
+    sessionTokenHash,
+    expiresAt,
+    ipAddress: ipAddress || null,
+    userAgent: userAgent || null,
+  });
+
+  return { rawToken, expiresAt: expiresAt.toISOString() };
 }
 
 export interface AuthenticatedContext {
@@ -54,9 +87,132 @@ export async function getCurrentUser(): Promise<AuthenticatedContext | null> {
   if (!rawToken) return null;
 
   const sessionTokenHash = hashSessionToken(rawToken);
-  let session = db.findSessionByHash(sessionTokenHash);
 
-  // Isolated staging preview fallback for stateless serverless lambdas
+  // STRICT PERSISTENT POSTGRESQL MODE: Zero fallback to JSON or signed tokens
+  if (isPersistentDbMode()) {
+    if (!process.env.DATABASE_URL?.trim()) {
+      throw new PersistentDatabaseError('Persistent database mode requires DATABASE_URL.', 503, 'DB_NOT_CONFIGURED');
+    }
+
+    const dbSession = await prisma.session.findUnique({
+      where: { sessionTokenHash },
+      include: {
+        user: {
+          include: {
+            userRoles: true,
+            profile: true,
+            clientIdRecord: {
+              include: {
+                cards: {
+                  where: { status: { not: 'REPLACED' } },
+                  orderBy: { version: 'desc' },
+                  take: 1,
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!dbSession || dbSession.revokedAt || new Date(dbSession.expiresAt) <= new Date()) {
+      return null;
+    }
+
+    const u = dbSession.user;
+    if (!u || !u.isActive) return null;
+
+    const mappedRole = mapRoleFromDb(u.userRoles) as Role;
+    const p = u.profile;
+    const cid = u.clientIdRecord;
+    const activeCard = cid?.cards?.[0];
+
+    return {
+      user: {
+        id: u.id,
+        mobileNumber: u.phone,
+        mobileVerifiedAt: u.phoneVerifiedAt ? u.phoneVerifiedAt.toISOString() : null,
+        email: u.email,
+        emailVerifiedAt: u.emailVerifiedAt ? u.emailVerifiedAt.toISOString() : null,
+        role: mappedRole,
+        status: u.isActive ? 'ACTIVE' : 'SUSPENDED',
+        authProvider: u.email ? 'HYBRID' : 'MOBILE_OTP',
+        googleSub: null,
+        createdAt: u.createdAt.toISOString(),
+        updatedAt: u.updatedAt.toISOString(),
+      },
+      session: {
+        id: dbSession.id,
+        userId: dbSession.userId,
+        sessionTokenHash: dbSession.sessionTokenHash,
+        ipAddress: dbSession.ipAddress,
+        userAgent: dbSession.userAgent,
+        expiresAt: dbSession.expiresAt.toISOString(),
+        createdAt: dbSession.createdAt.toISOString(),
+        revokedAt: null,
+      },
+      account: {
+        id: u.id,
+        userId: u.id,
+        accountNumber: cid?.clientId || `APP-${u.id.slice(0, 8).toUpperCase()}`,
+        state: cid && activeCard?.status === 'ACTIVE' ? 'CLIENT_ID_ACTIVE' : cid ? 'APPROVED_FOR_ID_GENERATION' : p ? 'PROFILE_COMPLETED' : 'REGISTERED',
+        createdAt: u.createdAt.toISOString(),
+        updatedAt: u.updatedAt.toISOString(),
+      },
+      profile: p
+        ? {
+            id: p.id,
+            accountId: u.id,
+            fullName: p.fullName,
+            dateOfBirth: p.dateOfBirth.toISOString().split('T')[0],
+            gender: p.gender as any,
+            bloodGroup: p.bloodGroup as any,
+            bloodGroupSource: (p.bloodGroupVerified ? 'DOCUMENT_VERIFIED' : 'SELF_REPORTED') as any,
+            addressLine1: p.addressLine1 || '',
+            addressLine2: '',
+            district: p.city,
+            stateProvince: p.state,
+            pinCode: p.pincode,
+            countryCode: 'IN',
+            emergencyContactName: p.emergencyContactName || '',
+            emergencyContactPhone: p.emergencyContactPhone || '',
+            emergencyContactRelation: p.emergencyContactRelation || '',
+            createdAt: p.createdAt.toISOString(),
+            updatedAt: p.updatedAt.toISOString(),
+          }
+        : undefined,
+      clientId: cid
+        ? {
+            id: cid.id,
+            accountId: u.id,
+            clientId: cid.clientId,
+            checksum: cid.clientId.slice(-1),
+            issuedAt: (cid.issuedAt || cid.createdAt).toISOString(),
+            isActive: cid.status === 'ACTIVE' || cid.status === 'VERIFIED',
+          }
+        : undefined,
+      card: activeCard
+        ? {
+            id: activeCard.id,
+            clientIdFk: activeCard.clientIdId,
+            accountId: u.id,
+            cardNumber: activeCard.cardNumber,
+            version: activeCard.version,
+            status: activeCard.status as any,
+            activationCodeHash: activeCard.activationCodeHash,
+            activatedAt: activeCard.activatedAt ? activeCard.activatedAt.toISOString() : null,
+            activatedByUserId: activeCard.activatedByUserId,
+            expiresAt: activeCard.expiresAt.toISOString(),
+            createdAt: activeCard.createdAt.toISOString(),
+            updatedAt: activeCard.updatedAt.toISOString(),
+          }
+        : undefined,
+    };
+  }
+
+  // LOCAL SYNTHETIC DEMO / PREVIEW ONLY (never reached when DATABASE_URL is configured)
+  const session = db.findSessionByHash(sessionTokenHash);
+
   if (!session && isStagingMode()) {
     const stagingUserId = verifyStagingSignedToken(rawToken);
     if (stagingUserId) {
@@ -84,102 +240,6 @@ export async function getCurrentUser(): Promise<AuthenticatedContext | null> {
           card,
         };
       }
-    }
-  }
-
-  // Serverless Cold-Start Fallback: Direct PostgreSQL lookup using real Prisma schema fields
-  if (!session && process.env.DATABASE_URL && prisma.session?.findUnique) {
-    try {
-      const dbSession = await prisma.session.findUnique({
-        where: { sessionTokenHash },
-        include: {
-          user: {
-            include: {
-              userRoles: true,
-              profile: true,
-              clientIdRecord: {
-                include: { cardTokens: true },
-              },
-            },
-          },
-        },
-      });
-
-      if (dbSession && !dbSession.revokedAt && new Date(dbSession.expiresAt) > new Date()) {
-        const u = dbSession.user;
-        if (!u || !u.isActive) return null;
-
-        const activeRole = u.userRoles?.find((r: any) => !r.revokedAt)?.role || 'CITIZEN';
-        const mappedRole: Role =
-          activeRole === 'PLATFORM_ADMIN'
-            ? 'SUPER_ADMIN'
-            : activeRole === 'CITIZEN'
-              ? 'PATIENT'
-              : (activeRole as Role);
-
-        const p = u.profile;
-        const cid = u.clientIdRecord;
-
-        return {
-          user: {
-            id: u.id,
-            mobileNumber: u.phone,
-            mobileVerifiedAt: u.phoneVerifiedAt ? u.phoneVerifiedAt.toISOString() : null,
-            email: null,
-            emailVerifiedAt: null,
-            role: mappedRole,
-            status: u.isActive ? 'ACTIVE' : 'SUSPENDED',
-            authProvider: 'MOBILE_OTP',
-            googleSub: null,
-            createdAt: u.createdAt.toISOString(),
-            updatedAt: u.updatedAt.toISOString(),
-          },
-          session: {
-            id: dbSession.id,
-            userId: dbSession.userId,
-            sessionTokenHash: dbSession.sessionTokenHash,
-            ipAddress: dbSession.ipAddress,
-            userAgent: dbSession.userAgent,
-            expiresAt: dbSession.expiresAt.toISOString(),
-            createdAt: dbSession.createdAt.toISOString(),
-            revokedAt: null,
-          },
-          profile: p
-            ? {
-                id: p.id,
-                accountId: u.id,
-                fullName: p.fullName,
-                dateOfBirth: p.dateOfBirth.toISOString().split('T')[0],
-                gender: p.gender as any,
-                bloodGroup: p.bloodGroup as any,
-                bloodGroupSource: (p.bloodGroupVerified ? 'DOCUMENT_VERIFIED' : 'SELF_REPORTED') as any,
-                addressLine1: p.addressLine1 || '',
-                addressLine2: '',
-                district: p.city,
-                stateProvince: p.state,
-                pinCode: p.pincode,
-                countryCode: 'IN',
-                emergencyContactName: p.emergencyContactName || '',
-                emergencyContactPhone: p.emergencyContactPhone || '',
-                emergencyContactRelation: '',
-                createdAt: p.createdAt.toISOString(),
-                updatedAt: p.updatedAt.toISOString(),
-              }
-            : undefined,
-          clientId: cid
-            ? {
-                id: cid.id,
-                accountId: u.id,
-                clientId: cid.clientId,
-                checksum: cid.clientId.slice(-1),
-                issuedAt: (cid.issuedAt || cid.createdAt).toISOString(),
-                isActive: cid.status === 'ACTIVE' || cid.status === 'VERIFIED',
-              }
-            : undefined,
-        };
-      }
-    } catch (e: any) {
-      console.warn('[SESSION_PG_LOOKUP_NOTICE]', e.message);
     }
   }
 
