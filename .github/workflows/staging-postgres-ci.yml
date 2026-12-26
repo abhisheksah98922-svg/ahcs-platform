@@ -1,0 +1,104 @@
+name: Staging PostgreSQL Integration CI
+
+on:
+  push:
+    branches:
+      - staging
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-pg-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-e2e:
+    name: Fresh Migrate, Seed, Restart & Card QR E2E (PostgreSQL 16)
+    if: github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ahcs_ci
+          POSTGRES_PASSWORD: ahcs_ci_local_password
+          POSTGRES_DB: ahcs_staging_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ahcs_ci -d ahcs_staging_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+
+    env:
+      NODE_ENV: production
+      AHCS_PERSISTENCE_MODE: postgres
+      AHCS_STAGING_MODE: 'true'
+      DATABASE_URL: postgresql://ahcs_ci:ahcs_ci_local_password@127.0.0.1:5432/ahcs_staging_ci?schema=public
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3018
+      STAGING_TEST_OTP_ALLOWLIST: '+919000000101,applicant.staging@ahcs.invalid,+919000000901,officer.staging@ahcs.invalid'
+      FAST2SMS_API_KEY: ''
+      TWILIO_ACCOUNT_SID: ''
+      TWILIO_AUTH_TOKEN: ''
+      SMTP_USER: ''
+      SMTP_PASS: ''
+
+    steps:
+      - name: Checkout staging branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install PDF rendering & QR decode tools (poppler-utils, zbar-tools)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends poppler-utils zbar-tools
+
+      - name: Generate ephemeral test-only secrets (never printed)
+        run: |
+          SESS="$(openssl rand -hex 32)"
+          PEPP="$(openssl rand -hex 32)"
+          STG="$(openssl rand -hex 32)"
+          echo "::add-mask::$SESS"
+          echo "::add-mask::$PEPP"
+          echo "::add-mask::$STG"
+          echo "SESSION_SECRET=$SESS" >> "$GITHUB_ENV"
+          echo "PEPPER_SECRET=$PEPP" >> "$GITHUB_ENV"
+          echo "STAGING_EPHEMERAL_SECRET=$STG" >> "$GITHUB_ENV"
+
+      - name: Install locked dependencies (including dev deps despite NODE_ENV=production)
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply fresh versioned migrations (baseline + Phase 1)
+        run: npx prisma migrate deploy
+
+      - name: Seed synthetic staging DB twice (verify idempotency)
+        run: |
+          node scripts/seed_postgres_staging.mjs
+          node scripts/seed_postgres_staging.mjs
+
+      - name: Typecheck & unit tests
+        run: |
+          npx tsc --noEmit --incremental false
+          npx vitest run
+
+      - name: Build production bundle for staging Postgres E2E
+        run: npx next build
+
+      - name: Run real PostgreSQL HTTP E2E (race, PDF QR decode, restart persistence, revoke)
+        run: node scripts/ci_pg_e2e.mjs
+
