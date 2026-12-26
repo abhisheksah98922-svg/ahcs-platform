@@ -228,39 +228,39 @@ export default function VerificationOfficerPanel() {
   // If Unauthorized, Render Lock Screen with Redirect to /officer/login
   if (isUnauthorized) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center space-y-6 shadow-2xl">
-          <div className="w-16 h-16 rounded-3xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-400">
-            <Lock className="w-8 h-8" />
+      <div className="min-h-screen bg-[#F5F8FC] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white border border-[#DFE7F0] rounded-3xl p-8 text-center space-y-5 shadow-card">
+          <div className="w-14 h-14 rounded-2xl bg-[#E6F7F2] border border-[#BEE9DC] flex items-center justify-center mx-auto text-[#00B38F]">
+            <Lock className="w-7 h-7" />
           </div>
-          <div className="space-y-2">
-            <span className="text-[11px] font-mono uppercase tracking-widest text-amber-400 font-bold">
-              Restricted Government Operation
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#00876C]">
+              Restricted Staff Portal
             </span>
-            <h2 className="text-2xl font-black text-white">Officer Authentication Required</h2>
-            <p className="text-xs text-slate-400">
-              This dashboard is strictly restricted to designated Government Verification Officers and Credentialing Authorities.
+            <h2 className="text-2xl font-extrabold text-[#0B2342]">Officer Sign-In Required</h2>
+            <p className="text-xs text-[#64748B]">
+              This verification console is restricted to authorized AHCS Verification Officers. Member accounts cannot access this portal.
             </p>
           </div>
 
-          <div className="p-3.5 bg-rose-500/10 border border-rose-500/20 rounded-2xl text-xs text-rose-300">
-            {error || 'Access Denied: You must authenticate with an authorized Officer Badge.'}
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800">
+            {error || 'Access Denied: Sign in with an authorized Verification Officer account.'}
           </div>
 
-          <div className="space-y-3 pt-2">
+          <div className="space-y-2.5 pt-1">
             <Link
               href="/officer/login"
-              className="w-full inline-flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:to-indigo-500 text-white font-bold py-3 px-6 rounded-2xl text-sm transition-all shadow-lg shadow-blue-600/25"
+              className="w-full inline-flex items-center justify-center gap-2 bg-[#0B2342] hover:bg-[#14355E] text-white font-bold py-3 px-6 rounded-xl text-sm transition-colors"
             >
-              <ShieldCheck className="w-4 h-4" />
+              <ShieldCheck className="w-4 h-4 text-[#00D2A8]" />
               <span>Login to Officer Portal</span>
             </Link>
 
             <Link
               href="/"
-              className="w-full inline-block text-xs text-slate-400 hover:text-white transition-colors"
+              className="w-full inline-block text-xs text-[#64748B] hover:text-[#0B2342] transition-colors"
             >
-              Return to Public Portal
+              Return to Public Site
             </Link>
           </div>
         </div>
@@ -269,30 +269,33 @@ export default function VerificationOfficerPanel() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 py-8">
+    <div className="min-h-screen bg-[#F5F8FC] py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Panel Header */}
-        <div className="bg-gradient-to-r from-blue-950 via-slate-900 to-blue-900 text-white p-6 rounded-3xl shadow-lg mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-blue-800/40">
+        {/* Panel Header — Board 06 Verification Officer Theme */}
+        <div className="bg-gradient-to-r from-[#0B2342] via-[#10325C] to-[#0B2342] text-white p-6 rounded-2xl shadow-card mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center space-x-3">
-            <div className="w-11 h-11 rounded-2xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-400">
+            <div className="w-11 h-11 rounded-2xl bg-[#00B38F]/20 border border-[#00B38F]/40 flex items-center justify-center text-[#00D2A8]">
               <ShieldCheck className="w-6 h-6" />
             </div>
             <div>
-              <div className="text-xs uppercase font-mono tracking-wider text-sky-400">Government Verification Authority</div>
-              <h1 className="text-2xl font-black">Officer Audit & Verification Console</h1>
+              <div className="text-[10.5px] uppercase font-bold tracking-[0.14em] text-[#36C5D8]">AHCS Verification Console</div>
+              <h1 className="text-xl sm:text-2xl font-extrabold">Verification Officer Dashboard</h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs">
-            <span className="bg-white/10 px-3.5 py-2 rounded-full border border-white/10 text-slate-200">
-              Duty Officer: <strong>Ananya Sen (VO-892)</strong>
-            </span>
-            <span className="bg-blue-600 px-3.5 py-2 rounded-full font-bold text-white shadow-sm">
-              Pending: <strong>{tickets.length} KYC / {providers.length} Facilities</strong>
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <span className="bg-[#00B38F] px-3.5 py-2 rounded-full font-bold text-white shadow-sm">
+              Queue: <strong>{tickets.length} Applications / {providers.length} Facilities</strong>
             </span>
             <Link
+              href="/admin"
+              className="bg-white/10 hover:bg-white/20 px-3.5 py-2 rounded-full text-white font-semibold border border-white/15 transition-colors"
+            >
+              Admin Dashboard
+            </Link>
+            <Link
               href="/officer/login"
-              className="bg-slate-800 hover:bg-slate-700 px-3.5 py-2 rounded-full text-slate-300 font-semibold border border-slate-700 transition-colors"
+              className="bg-white/10 hover:bg-white/20 px-3.5 py-2 rounded-full text-slate-200 font-semibold border border-white/15 transition-colors"
             >
               Switch Officer
             </Link>
@@ -305,8 +308,8 @@ export default function VerificationOfficerPanel() {
             onClick={() => setActiveTab('CITIZENS')}
             className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
               activeTab === 'CITIZENS'
-                ? 'bg-blue-700 text-white shadow-md shadow-blue-700/20'
-                : 'bg-white text-slate-600 hover:bg-slate-200'
+                ? 'bg-[#00B38F] text-white shadow-sm'
+                : 'bg-white text-[#64748B] border border-[#DFE7F0] hover:text-[#0B2342]'
             }`}
           >
             <User className="w-4 h-4" />

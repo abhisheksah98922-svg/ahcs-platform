@@ -3,977 +3,575 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
-import { 
-  CheckCircle2, 
-  ArrowRight, 
-  ShieldCheck, 
-  CreditCard, 
-  Lock, 
-  Building2, 
-  HeartHandshake, 
-  Clock, 
-  Phone, 
-  FileCheck2, 
-  XCircle, 
-  QrCode,
-  AlertCircle,
-  Truck,
-  Home,
-  FlaskConical,
-  Video,
-  Pill,
-  HeartPulse,
-  Stethoscope,
-  ShieldAlert,
-  Sparkles,
-  Zap,
-  Activity,
+import {
+  ArrowRight,
+  Users,
   Layers,
-  FileText,
-  ChevronRight,
-  Search,
-  UserCheck,
-  Fingerprint,
+  ShieldCheck,
+  Leaf,
+  Truck,
+  FlaskConical,
+  Stethoscope,
+  Home,
+  Heart,
+  Phone,
+  UserRound,
+  FileCheck2,
+  CreditCard,
   Share2,
-  Radio,
-  BadgeCheck,
-  ExternalLink,
-  Shield,
-  HelpCircle,
-  ChevronDown
+  FileText,
+  CalendarCheck,
+  ChevronDown,
+  Activity,
 } from 'lucide-react';
-import { SmartCardInteractive } from '@/components/SmartCardInteractive';
+import { AhcsSmartCard } from '@/components/AhcsSmartCard';
+import { Reveal } from '@/components/Reveal';
+
+const SERVICES = [
+  {
+    title: 'Mobile Clinics',
+    desc: 'Primary care closer to you',
+    href: '/services/mobile-medical',
+    image: '/images/service-mobile-clinic.jpg',
+    icon: Truck,
+  },
+  {
+    title: 'Diagnostics',
+    desc: 'Quality tests and digital reports',
+    href: '/services/diagnostics',
+    image: '/images/service-diagnostics.jpg',
+    icon: FlaskConical,
+  },
+  {
+    title: 'Doctor Consultation',
+    desc: 'In-person and coordinated care',
+    href: '/services/specialists',
+    image: '/images/doctor-consult.jpg',
+    icon: Stethoscope,
+  },
+  {
+    title: 'Home Care',
+    desc: 'Care at home for greater comfort',
+    href: '/services/home-care',
+    image: '/images/service-home-care.jpg',
+    icon: Home,
+  },
+  {
+    title: 'Elderly Care',
+    desc: 'Ongoing care and family support',
+    href: '/services/senior-care',
+    image: '/images/service-elderly-care.jpg',
+    icon: Heart,
+  },
+  {
+    title: 'Health Camps',
+    desc: 'Screening and preventive care',
+    href: '/services/health-camps',
+    image: '/images/service-health-camp.jpg',
+    icon: Users,
+  },
+];
+
+const STEPS = [
+  {
+    num: 1,
+    title: 'Verify contact',
+    desc: 'Confirm your mobile number or email',
+    icon: Phone,
+  },
+  {
+    num: 2,
+    title: 'Create profile',
+    desc: 'Add your basic details to set up your identity',
+    icon: UserRound,
+  },
+  {
+    num: 3,
+    title: 'Review & confirm',
+    desc: 'Officer verifies your submitted information',
+    icon: FileCheck2,
+  },
+  {
+    num: 4,
+    title: 'Get health card',
+    desc: 'Receive your issued AHCS Health Card',
+    icon: CreditCard,
+  },
+];
+
+const FAQS = [
+  {
+    q: 'What is AHCS?',
+    a: 'AHCS (Advanced Health Care System) is an independent private health identity and care coordination platform. It is not a government portal, not affiliated with ABHA/Aadhaar/Ayushman Bharat, and not a health insurance policy.',
+  },
+  {
+    q: 'How do I get an AHCS Health Card?',
+    a: 'Verify your contact details, complete your personal profile, upload your supporting identity evidence, and submit your application. A permanent AHCS Client ID and digital Health Card are generated only after authorized officer review and approval.',
+  },
+  {
+    q: 'Where can I use the AHCS Health Card?',
+    a: 'You can use your card at participating AHCS healthcare facilities and clinics as our verified network expands. The QR code on your card holds only an opaque revocable reference — zero medical history is exposed publicly.',
+  },
+  {
+    q: 'What are the benefits of membership?',
+    a: 'AHCS membership brings together enhanced care coordination, priority support, preventive wellness tracking, and access to participating services. Plan pricing and terms are configurable and displayed transparently before enrollment.',
+  },
+];
 
 export default function HomePage() {
-  const router = useRouter();
-  const [activeServiceTab, setActiveServiceTab] = useState<'ALL' | 'CARE' | 'CLINICAL' | 'EMERGENCY'>('ALL');
-  const [quickVerifyInput, setQuickVerifyInput] = useState<string>('');
-  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
-
-  const handleQuickVerify = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (quickVerifyInput.trim()) {
-      router.push(`/verify?query=${encodeURIComponent(quickVerifyInput.trim())}`);
-    } else {
-      router.push('/verify');
-    }
-  };
-
-  const careServices = [
-    {
-      id: 'mobile-medical',
-      category: 'CARE',
-      title: 'Mobile Medical Units',
-      desc: 'Equipped healthcare vans with on-site digital vitals screening and physician consultation for societies and worksites.',
-      icon: Truck,
-      href: '/services/mobile-medical',
-      tag: 'On-Demand Van',
-      status: 'Active Pilot',
-      tagColor: 'bg-blue-50 text-[#1769AA] border-blue-200',
-      highlights: ['Digital Vitals Station', 'Worksite Camps', 'Society Visits']
-    },
-    {
-      id: 'home-care',
-      category: 'CARE',
-      title: 'Home Healthcare & Nursing',
-      desc: 'Certified post-hospitalization nurses, elder caregivers, and physiotherapy attendants delivered at your doorstep.',
-      icon: Home,
-      href: '/services/home-care',
-      tag: 'Doorstep Care',
-      status: 'Active Network',
-      tagColor: 'bg-emerald-50 text-[#16835F] border-emerald-200',
-      highlights: ['Post-Op Attendants', 'Physiotherapy', 'Elder Assistance']
-    },
-    {
-      id: 'diagnostics',
-      category: 'CLINICAL',
-      title: 'Diagnostic Lab Tests',
-      desc: 'Pathology tests and checkup packages with doorstep sample collection and digital report vault.',
-      icon: FlaskConical,
-      href: '/services/diagnostics',
-      tag: 'Home Collection',
-      status: 'Partner Network',
-      tagColor: 'bg-amber-50 text-[#B7791F] border-amber-200',
-      highlights: ['Doorstep Phlebotomy', 'Accredited Labs', 'Direct Vault Sync']
-    },
-    {
-      id: 'telemedicine',
-      category: 'CLINICAL',
-      title: 'Telemedicine Consultations',
-      desc: 'Connect remotely with verified medical practitioners and receive authenticated digital prescriptions directly in your vault.',
-      icon: Video,
-      href: '/services/telemedicine',
-      tag: 'Remote Care',
-      status: 'Operational',
-      tagColor: 'bg-purple-50 text-purple-700 border-purple-200',
-      highlights: ['Verified Clinicians', 'Encrypted Gateway', 'E-Prescription Sync']
-    },
-    {
-      id: 'pharmacy',
-      category: 'CLINICAL',
-      title: 'Pharmacy Network',
-      desc: 'Access verified retail network pharmacies for genuine medicines, e-prescription sync, and member concessions.',
-      icon: Pill,
-      href: '/services/pharmacy',
-      tag: 'Medicine Network',
-      status: 'Active Network',
-      tagColor: 'bg-rose-50 text-rose-700 border-rose-200',
-      highlights: ['E-Prescription Delivery', 'Network Concessions', 'Genuine Batch Proof']
-    },
-    {
-      id: 'health-camps',
-      category: 'CARE',
-      title: 'Health Camps & Screening',
-      desc: 'Organized preventive screening camps and workplace health checkups for corporate campuses and residential societies.',
-      icon: HeartPulse,
-      href: '/services/health-camps',
-      tag: 'Preventive Drives',
-      status: 'Scheduled Drives',
-      tagColor: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-      highlights: ['Corporate Campus Drives', 'Vitals Triage', 'Mass ID Enrollment']
-    },
-    {
-      id: 'senior-care',
-      category: 'CARE',
-      title: 'Senior & Geriatric Care',
-      desc: 'Personalized elderly health monitoring, regular vitals tracking, and dedicated caregiver coordination.',
-      icon: Stethoscope,
-      href: '/services/senior-care',
-      tag: 'Elderly Wellness',
-      status: 'Specialized Program',
-      tagColor: 'bg-teal-50 text-[#0F9D8A] border-teal-200',
-      highlights: ['Routine Vitals Log', 'Emergency SOS Node', 'Caregiver Continuity']
-    },
-    {
-      id: 'emergency',
-      category: 'EMERGENCY',
-      title: 'Emergency Assistance',
-      desc: '24/7 break-glass medical profile retrieval, next-of-kin emergency notification, and facility discovery.',
-      icon: ShieldAlert,
-      href: '/emergency',
-      tag: '24x7 Gateway',
-      status: 'Standard Safety',
-      tagColor: 'bg-red-50 text-[#C53030] border-red-200',
-      highlights: ['Sub-Second QR Access', 'Blood Group & Allergies', 'Next-of-Kin SMS']
-    }
-  ];
-
-  const filteredServices = activeServiceTab === 'ALL' 
-    ? careServices 
-    : careServices.filter(s => s.category === activeServiceTab);
-
-  const workflowSteps = [
-    {
-      step: '01',
-      title: 'Create Your Account',
-      desc: 'Initiate signup using your mobile phone number with secure 6-digit OTP verification.',
-      status: 'Step 1'
-    },
-    {
-      step: '02',
-      title: 'Submit Profile & Emergency Details',
-      desc: 'Provide essential demographics, emergency contacts, and required government KYC documentation.',
-      status: 'Step 2'
-    },
-    {
-      step: '03',
-      title: 'Identity & Security Verification',
-      desc: 'Your profile and identity documentation undergo automated duplicate collision checks and verification audit.',
-      status: 'Step 3'
-    },
-    {
-      step: '04',
-      title: 'Access Your Health Identity & Smart Card',
-      desc: 'Upon verification approval, your permanent AHCS Client ID is minted and your Smart Health Card is activated.',
-      status: 'Step 4'
-    }
-  ];
-
-  const faqs = [
-    {
-      q: 'What is AHCS and how does it work for me?',
-      a: 'AHCS (Advanced Health Care System) is an independent private healthcare identity, card verification, and emergency access platform. It gives you a permanent AHCS Client ID, an encrypted medical records vault, and a physical smart health card (NFC/QR) for streamlined clinic check-ins and life-saving break-glass emergency vitals access.'
-    },
-    {
-      q: 'How do I use my AHCS Smart Health Card when visiting a clinic or hospital?',
-      a: 'When you arrive at a participating hospital or clinic, simply present your Smart Health Card. Reception staff or attending physicians tap the contactless NFC chip or scan your card to initiate check-in. You retain 100% control over which medical records they can view by granting temporary, time-bound consent from your phone.'
-    },
-    {
-      q: 'Is AHCS affiliated with government schemes like Aadhaar, ABHA, or Ayushman Bharat?',
-      a: 'No. AHCS is completely independent and private. It is NOT government-operated, NOT affiliated with UIDAI (Aadhaar), NOT ABHA/NDHM, and NOT Ayushman Bharat (PM-JAY). The AHCS Client ID is a private platform identification credential.'
-    },
-    {
-      q: 'Is AHCS an insurance company or does it provide cashless hospitalization?',
-      a: 'No. AHCS is NOT an insurance company and does not underwrite policies or guarantee cashless hospital claims. Any membership plans offered are healthcare assistance and coordination plans covering discounted diagnostics, telemedicine, and home care services.'
-    },
-    {
-      q: 'Are my medical records visible to anyone scanning my smart health card QR code?',
-      a: 'No. The QR code and NFC tap on your AHCS Smart Health Card contain zero medical records or diagnosis history. In non-emergency scenarios, accessing records requires your explicit patient consent PIN. In critical emergency break-glass triage, only vital emergency information (blood group, critical allergies, emergency contact) is disclosed, and an immutable audit log is generated with instant SMS alerts to your family.'
-    }
-  ];
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   return (
-    <div className="min-h-screen bg-[#F5F8FC] text-[#172B4D] selection:bg-[#1769AA] selection:text-white">
-      {/* 1. HERO SECTION: Balanced 2-Column Client Showcase */}
-      <section className="relative overflow-hidden min-h-[580px] lg:min-h-[660px] flex items-center border-b border-[#DFE7F0] bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-16 w-full">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-            
-            {/* Left Column: Client Core Positioning */}
-            <div className="lg:col-span-7 space-y-6">
-              
-              {/* Trust Badge */}
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#F5F8FC] text-[#102A43] text-xs font-semibold border border-[#DFE7F0]">
-                <span className="font-bold bg-white text-[#1769AA] text-[10px] px-2 py-0.5 rounded-full border border-[#DFE7F0] flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#0F9D8A] animate-pulse" />
-                  AHCS · PLATFORM
-                </span>
-                <span>Private Healthcare Identity & Access</span>
-              </div>
+    <div className="bg-white text-[#172B4D] overflow-x-hidden">
+      {/* 1. HERO SECTION — Board 07 Exact Composition */}
+      <section className="relative bg-hero-wave border-b border-[#DFE7F0]/70 overflow-hidden">
+        {/* Soft curved ambient SVG wave bottom-right */}
+        <svg
+          className="absolute inset-x-0 bottom-0 w-full h-24 text-white pointer-events-none"
+          viewBox="0 0 1440 120"
+          preserveAspectRatio="none"
+        >
+          <path
+            d="M0 95 C380 125, 920 30, 1440 85 L1440 120 L0 120 Z"
+            fill="#E6F7F2"
+            fillOpacity="0.6"
+          />
+        </svg>
 
-              {/* Master Headline */}
-              <h1 className="text-4xl sm:text-5xl lg:text-5xl font-black text-[#102A43] tracking-tight leading-[1.12]">
-                Your Health Identity. <br />
-                <span className="text-[#1769AA]">Connected. Secure.</span> <br />
-                Accessible.
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-14 lg:pt-14 lg:pb-16">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+            {/* Left Copy */}
+            <div className="lg:col-span-6 space-y-6 animate-fade-up">
+              <h1 className="text-[38px] sm:text-[48px] lg:text-[54px] font-extrabold text-[#0B2342] tracking-[-0.03em] leading-[1.08]">
+                Your health identity,
+                <br />
+                connected.
               </h1>
 
-              {/* Master Supporting Text */}
-              <p className="text-base sm:text-lg text-[#62748A] font-normal max-w-xl leading-relaxed">
-                AHCS brings your essential health information, emergency access, and healthcare identity together in one secure digital platform.
+              <p className="text-[15.5px] sm:text-[17px] text-[#475569] leading-relaxed max-w-lg">
+                A private health ID and care coordination platform that brings your health information, care and services together for a simpler, more connected healthcare journey.
               </p>
 
-              {/* Primary & Secondary Action CTAs */}
-              <div className="flex flex-wrap items-center gap-3.5 pt-1">
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
                   href="/apply"
-                  className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl bg-[#102A43] hover:bg-[#1769AA] text-white font-bold text-sm shadow-sm transition-all transform hover:-translate-y-0.5"
+                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#00B38F] hover:bg-[#009E7E] text-white text-sm font-semibold shadow-card transition-all hover:-translate-y-0.5"
                 >
-                  <span>Create Your Health ID</span>
+                  <span>Apply for AHCS Health Card</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
 
                 <Link
-                  href="/how-it-works"
-                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-white hover:bg-[#F5F8FC] text-[#172B4D] font-bold text-sm border border-[#DFE7F0] transition-all"
+                  href="/verify"
+                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-white hover:bg-[#F5F8FC] text-[#0B2342] text-sm font-semibold border border-[#0B2342]/25 hover:border-[#0B2342] transition-all"
                 >
-                  <span>Explore AHCS</span>
+                  <span>Verify Card</span>
                 </Link>
               </div>
 
-              {/* Quick Card Verification Input Field */}
-              <div className="pt-2">
-                <form onSubmit={handleQuickVerify} className="flex flex-col sm:flex-row gap-2 max-w-lg bg-[#F5F8FC] p-2 rounded-2xl border border-[#DFE7F0]">
-                  <div className="relative flex-1">
-                    <Search className="w-4 h-4 text-[#62748A] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={quickVerifyInput}
-                      onChange={(e) => setQuickVerifyInput(e.target.value)}
-                      placeholder="Enter AHCS Client ID to verify (e.g. AHCS-IN-2026-9921)"
-                      className="w-full pl-10 pr-3 py-2.5 bg-white border border-[#DFE7F0] rounded-xl text-xs text-[#172B4D] placeholder-[#62748A] focus:outline-none focus:ring-2 focus:ring-[#1769AA] font-mono shadow-2xs"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="px-5 py-2.5 bg-[#102A43] hover:bg-[#1769AA] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shrink-0"
-                  >
-                    <ShieldCheck className="w-4 h-4 text-[#13BBA4]" />
-                    <span>Verify Now</span>
-                  </button>
-                </form>
-              </div>
-
-              {/* 4 Trust Metric Cards in Grid */}
-              <div className="pt-2 border-t border-[#DFE7F0] grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-w-lg text-left">
-                <div className="bg-[#F5F8FC] p-2.5 rounded-xl border border-[#DFE7F0]">
-                  <div className="text-xs font-black text-[#102A43]">Zero Leak</div>
-                  <div className="text-[10px] text-[#62748A]">No medical data in QR</div>
-                </div>
-                <div className="bg-[#F5F8FC] p-2.5 rounded-xl border border-[#DFE7F0]">
-                  <div className="text-xs font-black text-[#1769AA]">AES-256</div>
-                  <div className="text-[10px] text-[#62748A]">Encrypted Record Vault</div>
-                </div>
-                <div className="bg-[#F5F8FC] p-2.5 rounded-xl border border-[#DFE7F0]">
-                  <div className="text-xs font-black text-[#16835F]">ISO 7810</div>
-                  <div className="text-[10px] text-[#62748A]">Standard CR80 Credential</div>
-                </div>
-                <div className="bg-[#F5F8FC] p-2.5 rounded-xl border border-[#DFE7F0]">
-                  <div className="text-xs font-black text-[#0F9D8A]">Sub-1s</div>
-                  <div className="text-[10px] text-[#62748A]">Break-Glass Vitals</div>
-                </div>
-              </div>
-
-            </div>
-
-            {/* Right Column: Smart Card Interactive Component */}
-            <div className="lg:col-span-5 flex flex-col items-center justify-center">
-              <div className="w-full max-w-md">
-                <SmartCardInteractive initialTheme="platinum" showControls={true} />
+              {/* 4 Compact Value Icons Row matching Board 07 */}
+              <div className="pt-4 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-6 gap-y-3 text-[12px] font-semibold text-[#0B2342]">
+                <span className="inline-flex items-center gap-2">
+                  <Users className="w-4 h-4 text-[#00B38F] shrink-0" />
+                  <span>One health identity</span>
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-[#00B38F] shrink-0" />
+                  <span>Coordinated care</span>
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#00B38F] shrink-0" />
+                  <span>Simple &amp; useful</span>
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <Leaf className="w-4 h-4 text-[#00B38F] shrink-0" />
+                  <span>Your data, your choice</span>
+                </span>
               </div>
             </div>
 
-          </div>
-        </div>
-      </section>
-
-      {/* 2. TRUST AND TRANSPARENCY SECTION: Capabilities & Demarcation */}
-      <section className="py-16 bg-[#F5F8FC] border-b border-[#DFE7F0]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-12">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#1769AA] bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
-              Trust & Transparency
-            </span>
-            <h2 className="text-3xl font-black text-[#102A43] tracking-tight mt-3">
-              Clear Boundaries. Absolute Integrity.
-            </h2>
-            <p className="text-sm text-[#62748A] mt-2">
-              We operate with uncompromising clarity. Know exactly what AHCS delivers and how your healthcare rights and personal privacy are protected.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-5xl mx-auto">
-            {/* What AHCS IS */}
-            <div className="bg-white p-7 sm:p-8 rounded-3xl border border-[#DFE7F0] shadow-card space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-[#16835F] flex items-center justify-center border border-emerald-200">
-                  <CheckCircle2 className="w-6 h-6" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-black text-[#102A43]">What AHCS Is</h3>
-                  <p className="text-xs text-[#16835F] font-semibold">Private Healthcare Infrastructure</p>
-                </div>
-              </div>
-
-              <ul className="space-y-3 text-xs sm:text-sm text-[#172B4D]">
-                <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16835F] shrink-0 mt-0.5" />
-                  <span><strong>Private Healthcare Identity:</strong> Built around an immutable permanent AHCS Client ID.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16835F] shrink-0 mt-0.5" />
-                  <span><strong>Physical Smart Health Card:</strong> Contactless NFC & dynamic rotating QR with revocable tokens.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16835F] shrink-0 mt-0.5" />
-                  <span><strong>Patient Consent Vault:</strong> Granular, time-bound clinical record sharing with verified treating doctors.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16835F] shrink-0 mt-0.5" />
-                  <span><strong>Emergency Break-Glass Access:</strong> Paramedic triage access to critical blood group and allergies with immutable audit logs.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16835F] shrink-0 mt-0.5" />
-                  <span><strong>Healthcare Assistance Network:</strong> Transparent discounted diagnostic, home care, and telemedicine coordination.</span>
-                </li>
-              </ul>
-            </div>
-
-            {/* What AHCS IS NOT */}
-            <div className="bg-white p-7 sm:p-8 rounded-3xl border border-[#DFE7F0] shadow-card space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-rose-50 text-[#C53030] flex items-center justify-center border border-rose-200">
-                  <XCircle className="w-6 h-6" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-black text-[#102A43]">What AHCS Is NOT</h3>
-                  <p className="text-xs text-[#C53030] font-semibold">Strict Regulatory Boundaries</p>
-                </div>
-              </div>
-
-              <ul className="space-y-3 text-xs sm:text-sm text-[#172B4D]">
-                <li className="flex items-start gap-2.5">
-                  <XCircle className="w-4 h-4 text-[#C53030] shrink-0 mt-0.5" />
-                  <span><strong>NOT a government scheme:</strong> Not affiliated with Aadhaar, ABHA, NDHM, or Ayushman Bharat PM-JAY.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <XCircle className="w-4 h-4 text-[#C53030] shrink-0 mt-0.5" />
-                  <span><strong>NOT an insurance underwriter:</strong> Does not underwrite policies or guarantee insurance payouts.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <XCircle className="w-4 h-4 text-[#C53030] shrink-0 mt-0.5" />
-                  <span><strong>NOT a hospital or clinic:</strong> Does not directly employ or substitute licensed treating doctors.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <XCircle className="w-4 h-4 text-[#C53030] shrink-0 mt-0.5" />
-                  <span><strong>Does NOT guarantee hospital admissions:</strong> Cannot guarantee cashless beds or clinical medical outcomes.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <XCircle className="w-4 h-4 text-[#C53030] shrink-0 mt-0.5" />
-                  <span><strong>No fabricated claims:</strong> Never claims unverified hospital partnerships or 100% free surgery guarantees.</span>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          {/* Statutory Guarantee Badge */}
-          <div className="mt-8 max-w-5xl mx-auto p-4 rounded-2xl bg-white border border-[#DFE7F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#172B4D]">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#1769AA] shrink-0" />
-              <span><strong>Statutory Integrity Guarantee:</strong> AHCS strictly complies with India&apos;s Digital Personal Data Protection (DPDP) Act 2023.</span>
-            </div>
-            <Link href="/privacy" className="font-bold underline text-[#1769AA] hover:text-[#102A43] shrink-0">
-              Review Privacy Architecture →
-            </Link>
-          </div>
-
-        </div>
-      </section>
-
-      {/* 3. HOW AHCS WORKS: Clean 4-Step Client Visual Flow */}
-      <section className="py-16 bg-white border-b border-[#DFE7F0]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-12">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#1769AA] bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
-              Simple Enrollment
-            </span>
-            <h2 className="text-3xl sm:text-4xl font-black text-[#102A43] tracking-tight mt-3">
-              How AHCS Works
-            </h2>
-            <p className="text-sm text-[#62748A] mt-2">
-              A transparent, 4-step verified workflow ensuring every account is linked to an authentic identity.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 max-w-6xl mx-auto">
-            {workflowSteps.map((s, idx) => (
-              <div 
-                key={s.step}
-                className="bg-[#F5F8FC] p-6 rounded-2xl border border-[#DFE7F0] flex flex-col justify-between hover:border-[#1769AA] transition-colors"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-4">
-                    <span className="w-9 h-9 rounded-xl bg-white border border-[#DFE7F0] flex items-center justify-center font-mono font-black text-xs text-[#102A43]">
-                      {s.step}
-                    </span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-[#DFE7F0] text-[#1769AA]">
-                      {s.status}
-                    </span>
-                  </div>
-                  <h3 className="text-base font-bold text-[#102A43] mb-2">
-                    {s.title}
-                  </h3>
-                  <p className="text-xs text-[#62748A] leading-relaxed">
-                    {s.desc}
-                  </p>
-                </div>
-
-                <div className="pt-4 mt-4 border-t border-[#DFE7F0] flex items-center text-xs font-bold text-[#1769AA]">
-                  <span>Step {idx + 1} of 4</span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-10 text-center">
-            <Link
-              href="/apply"
-              className="inline-flex items-center gap-2 px-8 py-3.5 rounded-xl bg-[#102A43] hover:bg-[#1769AA] text-white font-bold text-sm shadow-sm transition-all"
-            >
-              <span>Begin Application</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. CONNECTED HEALTHCARE CARE HUB: 8 Services */}
-      <section className="py-16 bg-[#F5F8FC] border-b border-[#DFE7F0]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          
-          <div className="flex flex-col md:flex-row md:items-end justify-between mb-8 gap-4">
-            <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 text-[#1769AA] border border-blue-200 text-xs font-bold mb-2">
-                <Layers className="w-3.5 h-3.5" />
-                <span>Ecosystem Directory</span>
-              </div>
-              <h2 className="text-3xl sm:text-4xl font-black text-[#102A43] tracking-tight">
-                Connected Healthcare Services
-              </h2>
-              <p className="text-sm text-[#62748A] mt-1 max-w-xl">
-                Access on-demand care facilities, diagnostic packages, and doorstep medical assistance through your verified AHCS credential.
-              </p>
-            </div>
-
-            {/* Category Filter Tabs */}
-            <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-[#DFE7F0] shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveServiceTab('ALL')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  activeServiceTab === 'ALL'
-                    ? 'bg-[#102A43] text-white'
-                    : 'text-[#62748A] hover:text-[#172B4D]'
-                }`}
-              >
-                All (8)
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveServiceTab('CARE')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  activeServiceTab === 'CARE'
-                    ? 'bg-[#102A43] text-white'
-                    : 'text-[#62748A] hover:text-[#172B4D]'
-                }`}
-              >
-                Home & Mobile
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveServiceTab('CLINICAL')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  activeServiceTab === 'CLINICAL'
-                    ? 'bg-[#102A43] text-white'
-                    : 'text-[#62748A] hover:text-[#172B4D]'
-                }`}
-              >
-                Labs & Doctors
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveServiceTab('EMERGENCY')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  activeServiceTab === 'EMERGENCY'
-                    ? 'bg-[#C53030] text-white'
-                    : 'text-[#62748A] hover:text-[#172B4D]'
-                }`}
-              >
-                Emergency
-              </button>
-            </div>
-          </div>
-
-          {/* Service Cards Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {filteredServices.map((service) => {
-              const Icon = service.icon;
-              return (
-                <Link
-                  key={service.id}
-                  href={service.href}
-                  className="group bg-white p-6 rounded-2xl border border-[#DFE7F0] hover:border-[#1769AA] hover:shadow-card transition-all duration-300 flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="w-10 h-10 rounded-xl bg-[#F5F8FC] border border-[#DFE7F0] group-hover:border-[#1769AA] flex items-center justify-center text-[#1769AA] transition-colors">
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${service.tagColor}`}>
-                        {service.tag}
-                      </span>
-                    </div>
-
-                    <h3 className="text-base font-bold text-[#102A43] group-hover:text-[#1769AA] transition-colors mb-2">
-                      {service.title}
-                    </h3>
-
-                    <p className="text-xs text-[#62748A] leading-relaxed mb-4">
-                      {service.desc}
-                    </p>
-
-                    {/* Highlights bullet chips */}
-                    <div className="flex flex-wrap gap-1.5 mb-4">
-                      {service.highlights.map((h, i) => (
-                        <span key={i} className="text-[10px] font-medium px-2 py-0.5 rounded bg-[#F5F8FC] border border-[#DFE7F0] text-[#62748A]">
-                          {h}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-[#DFE7F0] flex items-center justify-between text-xs font-bold text-[#1769AA]">
-                    <span>Explore Service</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-
-        </div>
-      </section>
-
-      {/* 5. DOCTOR CONSULTATIONS & DIGITAL CLINICAL RECORDS (Client-Centered Consent) */}
-      <section className="py-16 bg-white border-b border-[#DFE7F0] overflow-hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-            
-            {/* Left Image Showcase */}
+            {/* Right Doctor + Floating Tilted CR80 Health Card */}
             <div className="lg:col-span-6 relative">
-              <div className="relative rounded-2xl overflow-hidden shadow-card border border-[#DFE7F0] group">
+              <div className="relative rounded-3xl overflow-hidden shadow-elevated border border-white/80 bg-white aspect-[16/10] sm:aspect-[16/10]">
                 <Image
                   src="/images/doctor-consult.jpg"
-                  alt="Patient consulting doctor in modern clinic"
-                  width={700}
-                  height={450}
-                  className="w-full h-[360px] sm:h-[400px] object-cover transition-transform duration-700 group-hover:scale-105"
+                  alt="Indian doctor consulting warmly with patients at a modern clinic"
+                  fill
+                  priority
+                  sizes="(max-width: 1024px) 100vw, 620px"
+                  className="object-cover object-top"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#102A43]/90 via-[#102A43]/30 to-transparent" />
-                
-                {/* Overlaid Floating Badge */}
-                <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 backdrop-blur-md text-[#102A43] text-xs font-bold shadow-sm border border-[#DFE7F0]">
-                  <Lock className="w-3.5 h-3.5 text-[#1769AA]" />
-                  <span>Sub-1s Record Retrieval · AES-256 Vault</span>
-                </div>
-
-                <div className="absolute bottom-6 left-6 right-6 text-white space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-widest px-2.5 py-1 rounded-full bg-[#1769AA] font-bold">
-                    Doctor Consultation Gateway
-                  </span>
-                  <h4 className="text-base sm:text-lg font-bold text-white">Verified Clinical Encounters</h4>
-                  <p className="text-xs text-slate-300">
-                    Encrypted clinical notes, diagnosis, and verified e-prescriptions linked to your permanent ID.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Text Content */}
-            <div className="lg:col-span-6 space-y-5">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 text-[#1769AA] text-xs font-semibold border border-blue-200">
-                <FileCheck2 className="w-3.5 h-3.5" />
-                <span>Zero File Clutter · Permanent Record Anchor</span>
+                <div className="absolute inset-0 bg-gradient-to-tr from-[#0B2342]/18 via-transparent to-transparent" />
               </div>
 
-              <h2 className="text-3xl sm:text-4xl font-black text-[#102A43] tracking-tight leading-tight">
-                Your Lifelong Medical History, <br />
-                <span className="text-[#1769AA]">Accessible Only With Your Consent</span>
-              </h2>
-
-              <p className="text-[#62748A] text-sm sm:text-base leading-relaxed">
-                Never carry thick paper files or lose diagnostic reports again. Doctors can record consultations, diagnosis, and prescriptions directly to your AHCS identity — but strictly when you grant temporary consent.
-              </p>
-
-              <div className="space-y-3 pt-1 text-xs sm:text-sm text-[#172B4D]">
-                <div className="flex items-start gap-2.5">
-                  <div className="w-5 h-5 rounded-full bg-emerald-50 text-[#16835F] font-bold flex items-center justify-center shrink-0 mt-0.5 border border-emerald-200">✓</div>
-                  <span><strong>Granular Patient Consent:</strong> You choose which doctor views your records, for 1 hour, 24 hours, or 7 days.</span>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <div className="w-5 h-5 rounded-full bg-emerald-50 text-[#16835F] font-bold flex items-center justify-center shrink-0 mt-0.5 border border-emerald-200">✓</div>
-                  <span><strong>1-Click Instant Revocation:</strong> Revoke doctor access in real time directly from your dashboard.</span>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <div className="w-5 h-5 rounded-full bg-emerald-50 text-[#16835F] font-bold flex items-center justify-center shrink-0 mt-0.5 border border-emerald-200">✓</div>
-                  <span><strong>Tamper-Proof Audit Trails:</strong> Every provider access is timestamped, IP-logged, and visible to you.</span>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <Link
-                  href="/network"
-                  className="inline-flex items-center gap-2 text-[#1769AA] font-bold text-sm hover:text-[#102A43] transition-colors"
-                >
-                  <span>Explore Participating Healthcare Facilities →</span>
-                </Link>
-              </div>
-            </div>
-
-          </div>
-        </div>
-      </section>
-
-      {/* 6. BREAK-GLASS EMERGENCY & AMBULANCE RESPONSE (Golden Hour Protection) */}
-      <section className="py-16 bg-[#F5F8FC] border-b border-[#DFE7F0] overflow-hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-            
-            {/* Left Content */}
-            <div className="lg:col-span-6 space-y-5 order-2 lg:order-1">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-50 text-[#C53030] text-xs font-semibold border border-rose-200">
-                <Phone className="w-3.5 h-3.5" />
-                <span>Life-Saving Golden Hour Protection</span>
-              </div>
-
-              <h2 className="text-3xl sm:text-4xl font-black text-[#102A43] tracking-tight leading-tight">
-                Break-Glass Emergency Gateway: <br />
-                <span className="text-[#C53030]">When Every Second Counts</span>
-              </h2>
-
-              <p className="text-[#62748A] text-sm sm:text-base leading-relaxed">
-                In sudden road accidents, cardiac crises, or unconscious states, first responders and ER personnel scan your card&apos;s QR or tap NFC to instantly retrieve life-saving vitals without passwords or biometric delays.
-              </p>
-
-              <div className="space-y-3 pt-1 text-xs sm:text-sm text-[#172B4D]">
-                <div className="flex items-start gap-2.5">
-                  <div className="w-5 h-5 rounded-full bg-rose-50 text-[#C53030] font-bold flex items-center justify-center shrink-0 mt-0.5 border border-rose-200">✓</div>
-                  <span><strong>Crucial Emergency Vitals:</strong> Blood group, primary emergency contacts, and life-threatening allergies.</span>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <div className="w-5 h-5 rounded-full bg-rose-50 text-[#C53030] font-bold flex items-center justify-center shrink-0 mt-0.5 border border-rose-200">✓</div>
-                  <span><strong>Privacy Isolated:</strong> General medical consultations and past diagnostic history remain 100% locked.</span>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <div className="w-5 h-5 rounded-full bg-rose-50 text-[#C53030] font-bold flex items-center justify-center shrink-0 mt-0.5 border border-rose-200">✓</div>
-                  <span><strong>Sub-Second Access:</strong> Works on standard mobile phone cameras without needing any proprietary apps.</span>
-                </div>
-              </div>
-
-              <div className="pt-2 flex flex-wrap items-center gap-3">
-                <Link
-                  href="/apply"
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#C53030] hover:bg-rose-700 text-white font-bold text-xs shadow-sm transition-all"
-                >
-                  <span>Activate Emergency Profile</span>
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
-                <Link
-                  href="/emergency-preview"
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white hover:bg-slate-50 text-[#172B4D] font-bold text-xs transition-all border border-[#DFE7F0]"
-                >
-                  <span>Test Emergency Gateway</span>
-                </Link>
-              </div>
-            </div>
-
-            {/* Right Image Showcase */}
-            <div className="lg:col-span-6 relative order-1 lg:order-2">
-              <div className="relative rounded-2xl overflow-hidden shadow-card border border-[#DFE7F0] group">
-                <Image
-                  src="/images/emergency-care.jpg"
-                  alt="Emergency response team and ambulance"
-                  width={700}
-                  height={450}
-                  className="w-full h-[360px] sm:h-[400px] object-cover transition-transform duration-700 group-hover:scale-105"
+              {/* Floating Realistic CR80 Health Card Overlay (DEMO) */}
+              <div className="relative sm:absolute sm:-bottom-8 sm:-right-2 lg:-bottom-6 lg:-left-10 lg:right-auto mt-5 sm:mt-0 w-full max-w-[300px] sm:max-w-[295px] mx-auto sm:mx-0 animate-float-soft z-10">
+                <AhcsSmartCard
+                  memberName="Anita Sharma"
+                  clientId="AHCS-0001-2345"
+                  status="DEMO"
+                  photoUrl={null}
+                  isDemo={true}
+                  mode="front"
+                  compact={true}
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#102A43]/90 via-[#102A43]/30 to-transparent" />
-                
-                {/* Overlaid Floating Badge */}
-                <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#C53030] text-white text-xs font-bold shadow-sm">
-                  <Activity className="w-3.5 h-3.5 text-white animate-pulse" />
-                  <span>Paramedic Trauma Fast-Track · Protocol 112</span>
-                </div>
-
-                <div className="absolute bottom-6 left-6 right-6 text-white space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-widest px-2.5 py-1 rounded-full bg-[#C53030] font-bold">
-                    Emergency Protocol 112
-                  </span>
-                  <h4 className="text-base sm:text-lg font-bold text-white">First Responder Ready</h4>
-                  <p className="text-xs text-slate-300">
-                    Standardized emergency landing page optimized for paramedics and hospital trauma centers.
-                  </p>
-                </div>
               </div>
             </div>
-
           </div>
         </div>
       </section>
 
-      {/* 7. PHYSICAL SMART CARD & HOSPITAL TAP (Card-in-Hand Showcase) */}
-      <section className="py-16 bg-white border-b border-[#DFE7F0] overflow-hidden">
+      {/* 2. OUR SERVICES — 3×2 Photo + Icon Cards (Board 07) */}
+      <section className="py-16 sm:py-20 bg-mint-wave border-b border-[#DFE7F0]/70">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-            
-            {/* Left Image Showcase */}
-            <div className="lg:col-span-6 relative">
-              <div className="relative rounded-2xl overflow-hidden shadow-card border border-[#DFE7F0] group">
-                <Image
-                  src="/images/card-in-hand.jpg"
-                  alt="Holding smart health card at clinic counter"
-                  width={700}
-                  height={450}
-                  className="w-full h-[360px] sm:h-[400px] object-cover transition-transform duration-700 group-hover:scale-105"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#102A43]/90 via-[#102A43]/30 to-transparent" />
-                
-                {/* Overlaid Floating Badge */}
-                <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 backdrop-blur-md text-[#102A43] text-xs font-bold shadow-sm border border-[#DFE7F0]">
-                  <CreditCard className="w-3.5 h-3.5 text-[#1769AA]" />
-                  <span>ISO/IEC 7810 ID-1 Standard · NFC Forum Type 4</span>
-                </div>
-
-                <div className="absolute bottom-6 left-6 right-6 text-white space-y-1">
-                  <span className="text-[10px] font-mono uppercase tracking-widest px-2.5 py-1 rounded-full bg-[#16835F] font-bold">
-                    Physical Credential
-                  </span>
-                  <h4 className="text-base sm:text-lg font-bold text-white">Tap & Go Clinic Admission</h4>
-                  <p className="text-xs text-slate-300">
-                    High-durability composite PVC card with gold EMV security and dynamic anti-counterfeiting token.
-                  </p>
-                </div>
+          <Reveal>
+            <div className="max-w-2xl mb-10">
+              <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#00876C]">
+                OUR SERVICES
               </div>
-            </div>
-
-            {/* Right Text Content */}
-            <div className="lg:col-span-6 space-y-5">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 text-[#1769AA] text-xs font-semibold border border-blue-200">
-                <CreditCard className="w-3.5 h-3.5" />
-                <span>ISO/IEC 7810 ID-1 Standard Credential</span>
-              </div>
-
-              <h2 className="text-3xl sm:text-4xl font-black text-[#102A43] tracking-tight leading-tight">
-                Designed for Everyday Use, <br />
-                <span className="text-[#1769AA]">Built to Last a Lifetime</span>
+              <h2 className="text-[28px] sm:text-[36px] font-extrabold text-[#0B2342] tracking-tight mt-1.5 leading-tight">
+                A connected health ecosystem for real needs
               </h2>
-
-              <p className="text-[#62748A] text-sm sm:text-base leading-relaxed">
-                The AHCS physical smart card fits in any standard wallet. It combines traditional physical durability with next-generation cryptographic verification to prevent identity fraud and duplicate health records.
+              <p className="text-sm sm:text-[15px] text-[#64748B] mt-2">
+                Services designed to help make healthcare more accessible, coordinated and people-centric across India.
               </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
-                <div className="p-3.5 rounded-xl bg-[#F5F8FC] border border-[#DFE7F0]">
-                  <h4 className="font-bold text-[#102A43] text-xs sm:text-sm">Gold Contact Microchip</h4>
-                  <p className="text-xs text-[#62748A] mt-0.5">Embedded 6-pin contact chip architecture adhering to ISO/IEC 7816 hospital terminal standards.</p>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-[#F5F8FC] border border-[#DFE7F0]">
-                  <h4 className="font-bold text-[#102A43] text-xs sm:text-sm">Rotating Dynamic QR</h4>
-                  <p className="text-xs text-[#62748A] mt-0.5">256-bit cryptographically signed token prevents static QR cloning and replay attacks.</p>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-[#F5F8FC] border border-[#DFE7F0]">
-                  <h4 className="font-bold text-[#102A43] text-xs sm:text-sm">Contactless NFC</h4>
-                  <p className="text-xs text-[#62748A] mt-0.5">Instant tap with any NFC-enabled smartphone or tablet at reception desks.</p>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-[#F5F8FC] border border-[#DFE7F0]">
-                  <h4 className="font-bold text-[#102A43] text-xs sm:text-sm">1-Click Replacement</h4>
-                  <p className="text-xs text-[#62748A] mt-0.5">Lost or stolen card? Immediately invalidate old tokens while keeping your permanent ID intact.</p>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <Link
-                  href="/health-card"
-                  className="inline-flex items-center gap-2 text-[#1769AA] font-bold text-sm hover:text-[#102A43] transition-colors"
-                >
-                  <span>Explore Smart Card Specifications →</span>
-                </Link>
-              </div>
             </div>
+          </Reveal>
 
-          </div>
-        </div>
-      </section>
-
-      {/* 8. NATIONWIDE NETWORK OF PARTICIPATING HOSPITALS & LABS */}
-      <section className="py-16 bg-[#F5F8FC] border-b border-[#DFE7F0] overflow-hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="relative rounded-2xl overflow-hidden shadow-card border border-[#DFE7F0]">
-            <Image
-              src="/images/hospital-network.jpg"
-              alt="Modern Indian hospital reception and facilities"
-              width={1400}
-              height={450}
-              className="w-full h-[320px] sm:h-[380px] object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#102A43]/95 via-[#102A43]/80 to-[#102A43]/40" />
-            <div className="absolute inset-0 p-6 sm:p-10 flex flex-col justify-center max-w-2xl text-white space-y-3.5">
-              <span className="text-xs font-mono uppercase tracking-widest px-3 py-1 rounded-full bg-[#1769AA] font-bold w-max">
-                Verified Health Network
-              </span>
-              <h3 className="text-2xl sm:text-3xl font-black leading-tight">
-                Connected with Accredited Hospitals & Diagnostic Centers
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Seamless admission, verified clinician lookups, and standardized e-prescriptions across accredited private facilities and medical practitioners nationwide.
-              </p>
-              <div className="pt-2 flex flex-wrap items-center gap-3">
-                <Link
-                  href="/network"
-                  className="px-5 py-2.5 bg-[#1769AA] hover:bg-[#2884CD] text-white rounded-xl font-bold text-xs shadow-sm transition-all"
-                >
-                  Search Verified Providers
-                </Link>
-                <Link
-                  href="/find-care"
-                  className="px-5 py-2.5 bg-white/20 hover:bg-white/30 text-white rounded-xl font-bold text-xs backdrop-blur-md transition-all"
-                >
-                  Find Nearby Care
-                </Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 9. FREQUENTLY ASKED QUESTIONS (FAQ Section) */}
-      <section className="py-16 bg-white border-b border-[#DFE7F0]">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-10">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#1769AA] bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
-              Common Questions
-            </span>
-            <h2 className="text-3xl font-black text-[#102A43] tracking-tight mt-3">
-              Frequently Asked Questions
-            </h2>
-            <p className="text-sm text-[#62748A] mt-2">
-              Everything you need to know about the AHCS private healthcare identity and smart health card.
-            </p>
-          </div>
-
-          <div className="space-y-3">
-            {faqs.map((faq, idx) => {
-              const isOpen = openFaqIndex === idx;
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
+            {SERVICES.map((svc, idx) => {
+              const Icon = svc.icon;
               return (
-                <div
-                  key={idx}
-                  className="rounded-2xl border border-[#DFE7F0] bg-[#F5F8FC] overflow-hidden transition-all"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
-                    className="w-full p-4 sm:p-5 text-left flex items-center justify-between gap-4 font-bold text-sm text-[#102A43] hover:text-[#1769AA] transition-colors"
+                <Reveal key={svc.title} delay={idx * 60}>
+                  <Link
+                    href={svc.href}
+                    className="group flex h-full min-h-[156px] bg-white rounded-2xl border border-[#DFE7F0] overflow-hidden shadow-card hover:shadow-card-hover hover:border-[#00B38F]/50 transition-all duration-300"
                   >
-                    <span>{faq.q}</span>
-                    <ChevronDown className={`w-4 h-4 text-[#62748A] shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
-                  </button>
-                  {isOpen && (
-                    <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-0 text-xs sm:text-sm text-[#62748A] leading-relaxed border-t border-[#DFE7F0]/60 bg-white">
-                      <div className="pt-3">{faq.a}</div>
+                    {/* Left Photo */}
+                    <div className="relative w-[54%] shrink-0 overflow-hidden bg-[#EEF4FA]">
+                      <Image
+                        src={svc.image}
+                        alt={svc.title}
+                        fill
+                        sizes="(max-width: 768px) 50vw, 240px"
+                        className="object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
                     </div>
-                  )}
-                </div>
+
+                    {/* Right Icon & Copy */}
+                    <div className="flex-1 p-4 flex flex-col justify-between min-w-0">
+                      <div className="space-y-1.5">
+                        <div className="w-9 h-9 rounded-xl bg-[#E6F7F2] text-[#00B38F] flex items-center justify-center group-hover:bg-[#00B38F] group-hover:text-white transition-colors">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <h3 className="text-[14.5px] font-bold text-[#0B2342] leading-snug group-hover:text-[#00876C] transition-colors">
+                          {svc.title}
+                        </h3>
+                        <p className="text-[11.5px] text-[#64748B] leading-snug">
+                          {svc.desc}
+                        </p>
+                      </div>
+                      <div className="flex justify-end pt-2">
+                        <ArrowRight className="w-4 h-4 text-[#0B2342]/70 group-hover:text-[#00B38F] group-hover:translate-x-1 transition-all" />
+                      </div>
+                    </div>
+                  </Link>
+                </Reveal>
               );
             })}
           </div>
         </div>
       </section>
 
-      {/* 10. FINAL CALL TO ACTION (Contained Light & Navy Card) */}
-      <section className="py-16 bg-[#F5F8FC] border-b border-[#DFE7F0]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="bg-gradient-to-br from-[#102A43] via-[#1769AA] to-[#102A43] text-white rounded-3xl p-8 sm:p-14 text-center space-y-6 shadow-lg border border-blue-900/30">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 text-[#36C5D8] text-xs font-semibold border border-white/20">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Lifelong Sovereign Healthcare Identity</span>
-            </div>
+      {/* 3. GET STARTED — 4-Step Connected Timeline (Board 07) */}
+      <section className="py-16 bg-white border-b border-[#DFE7F0]/70">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+            <Reveal className="lg:col-span-4 space-y-2">
+              <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#00876C]">
+                GET STARTED
+              </div>
+              <h2 className="text-[28px] sm:text-[32px] font-extrabold text-[#0B2342] tracking-tight leading-tight">
+                Enroll in 4 simple steps
+              </h2>
+              <p className="text-sm text-[#64748B]">
+                Create your private health identity and submit your application for officer review.
+              </p>
+            </Reveal>
 
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-white max-w-2xl mx-auto leading-tight">
-              Take Control of Your Medical Identity Today
-            </h2>
+            <div className="lg:col-span-8 relative">
+              {/* Connecting Horizontal Line (Desktop) */}
+              <div
+                className="hidden sm:block absolute top-4 left-8 right-8 h-[2px] bg-gradient-to-r from-[#00B38F] via-[#36C5D8] to-[#00B38F]/40"
+                aria-hidden="true"
+              />
 
-            <p className="text-sm sm:text-base text-slate-200 max-w-xl mx-auto leading-relaxed">
-              Join thousands of individuals and families who rely on AHCS for verified medical identification, encrypted clinical records, and 24x7 emergency protection.
-            </p>
-
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-              <Link
-                href="/apply"
-                className="px-7 py-3.5 bg-white text-[#102A43] hover:bg-slate-100 rounded-xl font-bold text-sm shadow-sm transition-all"
-              >
-                Create Your Health ID
-              </Link>
-              <Link
-                href="/membership"
-                className="px-6 py-3.5 bg-[#2389D7] hover:bg-[#1769AA] text-white rounded-xl font-bold text-sm shadow-sm transition-all"
-              >
-                Membership Packages
-              </Link>
-              <Link
-                href="/contact"
-                className="px-6 py-3.5 bg-white/10 hover:bg-white/20 text-white rounded-xl font-bold text-sm transition-all border border-white/20"
-              >
-                Contact Support
-              </Link>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 relative">
+                {STEPS.map((step, idx) => {
+                  const Icon = step.icon;
+                  return (
+                    <Reveal key={step.num} delay={idx * 80} className="space-y-3">
+                      <div className="w-8 h-8 rounded-full bg-[#00B38F] text-white text-xs font-bold flex items-center justify-center shadow-sm ring-4 ring-white relative z-10">
+                        {step.num}
+                      </div>
+                      <div className="space-y-1">
+                        <Icon className="w-5 h-5 text-[#00B38F]" />
+                        <h3 className="text-[14px] font-bold text-[#0B2342]">{step.title}</h3>
+                        <p className="text-[12px] text-[#64748B] leading-snug">{step.desc}</p>
+                      </div>
+                    </Reveal>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
       </section>
 
+      {/* 4. THE AHCS HEALTH CARD — Front & Back Dual CR80 Showcase (Board 07/08) */}
+      <section className="py-16 sm:py-20 bg-mint-wave border-b border-[#DFE7F0]/70">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+            <Reveal className="lg:col-span-4 space-y-4">
+              <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#00876C]">
+                THE AHCS HEALTH CARD
+              </div>
+              <h2 className="text-[28px] sm:text-[34px] font-extrabold text-[#0B2342] tracking-tight leading-tight">
+                A smart health card for a connected care journey
+              </h2>
+              <p className="text-sm text-[#64748B] leading-relaxed">
+                Your issued AHCS Health Card links your private health identity with an opaque, revocable verification QR — without exposing medical records.
+              </p>
+              <div className="flex flex-wrap gap-3 pt-1">
+                <Link
+                  href="/health-card"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B2342] hover:bg-[#14355E] text-white text-xs font-semibold transition-all"
+                >
+                  <span>Explore Card Studio</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+                <Link
+                  href="/verify"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-[#E6F7F2] text-[#0B2342] text-xs font-semibold border border-[#DFE7F0] transition-all"
+                >
+                  <span>Verify Status</span>
+                </Link>
+              </div>
+            </Reveal>
+
+            <Reveal delay={100} className="lg:col-span-8">
+              <AhcsSmartCard
+                memberName="Anita Sharma"
+                clientId="AHCS-0001-2345"
+                status="DEMO"
+                validThru="Issued after officer approval"
+                photoUrl={null}
+                isDemo={true}
+                mode="dual"
+              />
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* 5. CARE COORDINATION & CONSENT (Board 07) */}
+      <section className="py-16 sm:py-20 bg-white border-b border-[#DFE7F0]/70">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+            <Reveal className="lg:col-span-5">
+              <div className="relative rounded-3xl overflow-hidden shadow-card border border-[#DFE7F0] aspect-[16/10]">
+                <Image
+                  src="/images/doctor-consult.jpg"
+                  alt="Doctor reviewing care coordination plan with Indian family"
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 480px"
+                  className="object-cover object-center"
+                />
+              </div>
+            </Reveal>
+
+            <Reveal delay={100} className="lg:col-span-7 space-y-5">
+              <div>
+                <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#00876C]">
+                  CARE COORDINATION &amp; CONSENT
+                </div>
+                <h2 className="text-[28px] sm:text-[34px] font-extrabold text-[#0B2342] tracking-tight mt-1.5 leading-tight">
+                  Connected care, with your consent
+                </h2>
+                <p className="text-sm sm:text-[15px] text-[#64748B] mt-2 leading-relaxed">
+                  Bring your care information together, share it securely with your choice of registered providers, and get more coordinated, informed care.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+                <div className="p-4 rounded-2xl bg-[#F5F8FC] border border-[#DFE7F0] space-y-2">
+                  <div className="w-9 h-9 rounded-xl bg-[#E6F7F2] text-[#00B38F] flex items-center justify-center">
+                    <Share2 className="w-4 h-4" />
+                  </div>
+                  <h3 className="text-[13.5px] font-bold text-[#0B2342]">Coordinate care</h3>
+                  <p className="text-[12px] text-[#64748B] leading-snug">
+                    Keep your care journey organized in one place.
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-[#F5F8FC] border border-[#DFE7F0] space-y-2">
+                  <div className="w-9 h-9 rounded-xl bg-[#E6F7F2] text-[#00B38F] flex items-center justify-center">
+                    <ShieldCheck className="w-4 h-4" />
+                  </div>
+                  <h3 className="text-[13.5px] font-bold text-[#0B2342]">Your consent</h3>
+                  <p className="text-[12px] text-[#64748B] leading-snug">
+                    You decide what to share and with whom.
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-[#F5F8FC] border border-[#DFE7F0] space-y-2">
+                  <div className="w-9 h-9 rounded-xl bg-[#E6F7F2] text-[#00B38F] flex items-center justify-center">
+                    <FileText className="w-4 h-4" />
+                  </div>
+                  <h3 className="text-[13.5px] font-bold text-[#0B2342]">Stay informed</h3>
+                  <p className="text-[12px] text-[#64748B] leading-snug">
+                    View and revoke shared access anytime.
+                  </p>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* 6. MEMBERSHIP STRIP (Board 07) */}
+      <section className="py-14 bg-[#F5F8FC] border-b border-[#DFE7F0]/70">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <Reveal>
+            <div className="rounded-3xl bg-gradient-to-r from-[#E6F7F2] via-[#F2FBF8] to-[#E8F4FA] border border-[#CEEADF] p-7 sm:p-10 shadow-subtle">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                <div className="lg:col-span-5 space-y-3">
+                  <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#00876C]">
+                    MEMBERSHIP
+                  </div>
+                  <h2 className="text-[24px] sm:text-[30px] font-extrabold text-[#0B2342] tracking-tight leading-tight">
+                    More connected care with AHCS Membership
+                  </h2>
+                  <p className="text-sm text-[#475569] leading-relaxed">
+                    A simple membership that helps you get a smoother, more coordinated care experience. Not health insurance.
+                  </p>
+                  <div className="pt-2">
+                    <Link
+                      href="/membership"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#00B38F] hover:bg-[#009E7E] text-white text-xs sm:text-sm font-semibold shadow-sm transition-all"
+                    >
+                      <span>Explore Membership</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </Link>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 lg:pl-8 lg:border-l border-[#CEEADF]">
+                  <div className="text-xs font-bold text-[#0B2342] mb-4">Membership includes</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    {[
+                      { label: 'Enhanced care coordination', icon: Users },
+                      { label: 'Priority support', icon: CalendarCheck },
+                      { label: 'Wellness & preventive care', icon: Heart },
+                      { label: 'Access to more services', icon: Layers },
+                    ].map((feat) => {
+                      const Icon = feat.icon;
+                      return (
+                        <div
+                          key={feat.label}
+                          className="bg-white/90 rounded-2xl p-4 border border-white text-center space-y-2 shadow-subtle"
+                        >
+                          <div className="w-9 h-9 rounded-xl bg-[#E6F7F2] text-[#00B38F] flex items-center justify-center mx-auto">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="text-[11.5px] font-semibold text-[#0B2342] leading-snug">
+                            {feat.label}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* 7. FAQ SECTION (Board 07) */}
+      <section className="py-16 bg-white">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+            <Reveal className="lg:col-span-4 space-y-2">
+              <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#00876C]">
+                FREQUENTLY ASKED QUESTIONS
+              </div>
+              <h2 className="text-[28px] sm:text-[32px] font-extrabold text-[#0B2342] tracking-tight">
+                Have a question?
+              </h2>
+              <p className="text-sm text-[#64748B]">
+                Find quick answers to common questions about AHCS, the Health Card and membership.
+              </p>
+              <Link
+                href="/support"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#00876C] hover:text-[#0B2342] pt-2"
+              >
+                <span>Visit Help &amp; Support</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </Reveal>
+
+            <div className="lg:col-span-8 space-y-2.5">
+              {FAQS.map((faq, idx) => {
+                const open = openFaq === idx;
+                return (
+                  <div
+                    key={faq.q}
+                    className={`rounded-xl border transition-colors ${
+                      open ? 'border-[#00B38F]/50 bg-[#F0FBF8]/50' : 'border-[#DFE7F0] bg-[#F5F8FC]/60'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setOpenFaq(open ? null : idx)}
+                      aria-expanded={open}
+                      className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left text-sm font-semibold text-[#0B2342] hover:text-[#00876C] transition-colors"
+                    >
+                      <span>{faq.q}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#00B38F] shrink-0 transition-transform duration-200 ${
+                          open ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                    {open && (
+                      <div className="px-5 pb-4 text-[13px] text-[#475569] leading-relaxed border-t border-[#DFE7F0]/60 pt-3 bg-white rounded-b-xl">
+                        {faq.a}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Emergency 108/112 strip */}
+          <div className="mt-12 p-4 rounded-2xl bg-[#FEF2F2] border border-rose-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-rose-900">
+            <div className="flex items-center gap-2.5">
+              <Activity className="w-4 h-4 text-[#DC2626] shrink-0" />
+              <span>
+                <strong>Medical Emergency?</strong> Call <strong>108 or 112</strong> immediately. AHCS supports care coordination and is not an ambulance dispatch service.
+              </span>
+            </div>
+            <Link
+              href="/emergency"
+              className="px-4 py-1.5 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white font-semibold shrink-0 transition-colors"
+            >
+              Emergency Access
+            </Link>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

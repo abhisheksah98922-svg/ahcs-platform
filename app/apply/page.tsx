@@ -355,16 +355,16 @@ export default function CardApplicationPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 py-10">
+    <div className="min-h-screen bg-[#F5F8FC] py-10">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="text-center mb-8">
-          <span className="text-xs font-bold uppercase tracking-widest text-blue-700 bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
-            Official Healthcare Identity Enrollment
+          <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#00876C] bg-[#E6F7F2] px-3.5 py-1 rounded-full border border-[#BEE9DC]">
+            AHCS Profile Enrollment
           </span>
-          <h1 className="text-3xl font-black text-slate-900 mt-2">Apply for AHCS Digital Health ID</h1>
-          <p className="text-sm text-slate-600 mt-1 max-w-xl mx-auto">
-            Secure digital onboarding with real email OTP authentication, cryptographic document hashing, and verification desk review.
+          <h1 className="text-3xl font-extrabold text-[#0B2342] mt-2 tracking-tight">Apply for Your AHCS Profile</h1>
+          <p className="text-sm text-[#64748B] mt-1 max-w-xl mx-auto">
+            Create your personal profile to request your private health ID. Verified IDs are issued only after officer approval.
           </p>
         </div>
 

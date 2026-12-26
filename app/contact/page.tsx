@@ -76,11 +76,11 @@ export default function ContactPage() {
   return (
     <div className="min-h-screen bg-[#F5F8FC] flex flex-col font-sans">
       {/* 1. HERO SECTION */}
-      <section className="bg-[#102A43] text-white py-16 px-4 sm:px-6 lg:px-8 border-b border-[#0B1D2F]">
+      <section className="bg-[#0B2342] text-white py-16 px-4 sm:px-6 lg:px-8 border-b border-[#07172C]">
         <div className="max-w-4xl mx-auto text-center space-y-4">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1769AA]/30 text-[#36C5D8] text-xs font-semibold border border-[#2389D7]/30">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#00B38F]/20 text-[#00D2A8] text-xs font-semibold border border-[#00B38F]/40">
             <Mail className="w-4 h-4" />
-            <span>Member Support & Inquiries</span>
+            <span>Member Support &amp; Inquiries</span>
           </div>
 
           <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white leading-tight">

@@ -1,25 +1,34 @@
 import type { Metadata } from 'next';
+import { Inter } from 'next/font/google';
 import './globals.css';
 import { Navbar } from '@/components/Navbar';
 import { Footer } from '@/components/Footer';
 
+const inter = Inter({
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-inter',
+  weight: ['400', '500', '600', '700', '800'],
+});
+
 export const metadata: Metadata = {
   metadataBase: new URL('https://ahcs.in'),
   title: {
-    default: 'AHCS — Advanced Health Care System | Private Healthcare Identity & Smart Card',
+    default: 'AHCS — Advanced Health Care System | Private Health ID & Care Coordination',
     template: '%s | AHCS',
   },
   description:
-    'AHCS is an independent, private healthcare identity, card verification, and emergency access platform. Not a government agency or insurance scheme.',
+    'A private health ID and care coordination platform that brings your health information, care and services together for a simpler, more connected healthcare journey. Not a government agency or insurance scheme.',
   keywords: [
     'AHCS',
     'Health Card',
     'Private Healthcare Identity',
-    'Emergency Health QR',
+    'Care Coordination',
+    'Emergency Health Access',
     'Client ID',
     'Health Record Management',
   ],
-  authors: [{ name: 'AHCS Technical Team' }],
+  authors: [{ name: 'AHCS Team' }],
   creator: 'AHCS',
   publisher: 'AHCS',
   alternates: {
@@ -29,16 +38,16 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'en_IN',
     url: 'https://ahcs.in',
-    title: 'AHCS — Private Healthcare Identity & Smart Health Card',
+    title: 'AHCS — Private Health ID & Care Coordination Platform',
     description:
-      'Independent private healthcare identity, verified smart health card, and emergency break-glass records platform.',
+      'Independent private healthcare identity, smart health card, consent-based sharing and coordinated care platform.',
     siteName: 'AHCS',
   },
   twitter: {
-    card: 'summary',
-    title: 'AHCS — Private Healthcare Identity Platform',
+    card: 'summary_large_image',
+    title: 'AHCS — Private Health ID & Care Coordination Platform',
     description:
-      'Independent private healthcare identity, verified smart health card, and emergency break-glass records platform.',
+      'Independent private healthcare identity, smart health card, consent-based sharing and coordinated care platform.',
   },
   robots: {
     index: true,
@@ -52,8 +61,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className="flex flex-col min-h-screen bg-slate-50 text-slate-900 antialiased">
+    <html lang="en" className={inter.variable}>
+      <body className="flex flex-col min-h-screen bg-[#F5F8FC] text-[#172B4D] font-sans antialiased">
         <Navbar />
         <main className="flex-1">{children}</main>
         <Footer />
