@@ -88,10 +88,10 @@ export async function getCurrentUser(): Promise<AuthenticatedContext | null> {
   }
 
   // Serverless Cold-Start Fallback: Direct PostgreSQL lookup if not in memory cache
-  if (!session) {
+  if (!session && process.env.DATABASE_URL && prisma.session?.findUnique) {
     try {
-      const dbSession = await prisma.userSession.findUnique({
-        where: { sessionTokenHash },
+      const dbSession = await prisma.session.findUnique({
+        where: { tokenHash: sessionTokenHash },
         include: {
           user: {
             include: {

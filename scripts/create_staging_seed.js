@@ -81,7 +81,7 @@ const stagingData = {
     {
       id: 'vreq-stg-0001',
       accountId: 'acc-stg-applicant-01',
-      status: 'PENDING_REVIEW',
+      status: 'SUBMITTED',
       riskFlags: [],
       reviewNotes: 'Synthetic staging application ready for officer review.',
       assignedOfficerId: null,

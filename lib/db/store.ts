@@ -627,19 +627,20 @@ class PersistentDataStore {
     this.data.users.push(record);
     this.persistSync();
 
-    // Asynchronous dual-write to Neon PostgreSQL
-    prisma.user.create({
-      data: {
-        id: record.id,
-        mobileNumber: record.mobileNumber,
-        mobileVerifiedAt: record.mobileVerifiedAt ? new Date(record.mobileVerifiedAt) : null,
-        email: record.email || null,
-        emailVerifiedAt: record.emailVerifiedAt ? new Date(record.emailVerifiedAt) : null,
-        role: record.role as any,
-        status: record.status as any,
-        authProvider: record.authProvider as any,
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_USER_WRITE_NOTICE]', err.message));
+    if (process.env.DATABASE_URL && prisma.user?.create) {
+      prisma.user.create({
+        data: {
+          id: record.id,
+          mobileNumber: record.mobileNumber,
+          mobileVerifiedAt: record.mobileVerifiedAt ? new Date(record.mobileVerifiedAt) : null,
+          email: record.email || null,
+          emailVerifiedAt: record.emailVerifiedAt ? new Date(record.emailVerifiedAt) : null,
+          role: record.role as any,
+          status: record.status as any,
+          authProvider: record.authProvider as any,
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_USER_WRITE_NOTICE]', err.message));
+    }
 
     return record;
   }
@@ -651,14 +652,16 @@ class PersistentDataStore {
     Object.assign(user, updates, { updatedAt: new Date().toISOString() });
     this.persistSync();
 
-    prisma.user.update({
-      where: { id },
-      data: {
-        email: updates.email,
-        emailVerifiedAt: updates.emailVerifiedAt ? new Date(updates.emailVerifiedAt) : undefined,
-        status: updates.status as any,
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_USER_UPDATE_NOTICE]', err.message));
+    if (process.env.DATABASE_URL && prisma.user?.update) {
+      prisma.user.update({
+        where: { id },
+        data: {
+          email: updates.email,
+          emailVerifiedAt: updates.emailVerifiedAt ? new Date(updates.emailVerifiedAt) : undefined,
+          status: updates.status as any,
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_USER_UPDATE_NOTICE]', err.message));
+    }
 
     return user;
   }
@@ -674,16 +677,18 @@ class PersistentDataStore {
     this.data.sessions.push(record);
     this.persistSync();
 
-    prisma.userSession.create({
-      data: {
-        id: record.id,
-        userId: record.userId,
-        sessionTokenHash: record.sessionTokenHash,
-        ipAddress: record.ipAddress || null,
-        userAgent: record.userAgent || null,
-        expiresAt: new Date(record.expiresAt),
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_SESSION_WRITE_NOTICE]', err.message));
+    if (process.env.DATABASE_URL && prisma.session?.create) {
+      prisma.session.create({
+        data: {
+          id: record.id,
+          userId: record.userId,
+          tokenHash: record.sessionTokenHash,
+          ipAddress: record.ipAddress || null,
+          userAgent: record.userAgent || null,
+          expiresAt: new Date(record.expiresAt),
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_SESSION_WRITE_NOTICE]', err.message));
+    }
 
     return record;
   }
@@ -739,14 +744,16 @@ class PersistentDataStore {
     this.data.accounts.push(record);
     this.persistSync();
 
-    prisma.account.create({
-      data: {
-        id: record.id,
-        userId: record.userId,
-        accountNumber: record.accountNumber,
-        state: record.state as any,
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_ACCOUNT_WRITE]', err.message));
+    if (process.env.DATABASE_URL && prisma.account?.create) {
+      prisma.account.create({
+        data: {
+          id: record.id,
+          userId: record.userId,
+          accountNumber: record.accountNumber,
+          state: record.state as any,
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_ACCOUNT_WRITE]', err.message));
+    }
 
     return record;
   }
@@ -759,10 +766,12 @@ class PersistentDataStore {
     account.updatedAt = new Date().toISOString();
     this.persistSync();
 
-    prisma.account.update({
-      where: { id: accountId },
-      data: { state: state as any },
-    }).catch((err: any) => console.warn('[POSTGRES_ACCOUNT_STATE]', err.message));
+    if (process.env.DATABASE_URL && prisma.account?.update) {
+      prisma.account.update({
+        where: { id: accountId },
+        data: { state: state as any },
+      }).catch((err: any) => console.warn('[POSTGRES_ACCOUNT_STATE]', err.message));
+    }
 
     return account;
   }
@@ -783,17 +792,19 @@ class PersistentDataStore {
       Object.assign(existing, profile, { updatedAt: new Date().toISOString() });
       this.persistSync();
 
-      prisma.profile.update({
-        where: { accountId: profile.accountId },
-        data: {
-          fullName: profile.fullName,
-          bloodGroup: profile.bloodGroup as any,
-          bloodGroupSource: (profile.bloodGroupSource || 'UNKNOWN') as any,
-          district: profile.district,
-          stateProvince: profile.stateProvince,
-          pinCode: profile.pinCode,
-        },
-      }).catch((err: any) => console.warn('[POSTGRES_PROFILE_UPDATE]', err.message));
+      if (process.env.DATABASE_URL && prisma.profile?.update) {
+        prisma.profile.update({
+          where: { accountId: profile.accountId },
+          data: {
+            fullName: profile.fullName,
+            bloodGroup: profile.bloodGroup as any,
+            bloodGroupSource: (profile.bloodGroupSource || 'UNKNOWN') as any,
+            district: profile.district,
+            stateProvince: profile.stateProvince,
+            pinCode: profile.pinCode,
+          },
+        }).catch((err: any) => console.warn('[POSTGRES_PROFILE_UPDATE]', err.message));
+      }
 
       return existing;
     }
@@ -808,26 +819,28 @@ class PersistentDataStore {
     this.data.profiles.push(record);
     this.persistSync();
 
-    prisma.profile.create({
-      data: {
-        id: record.id,
-        accountId: record.accountId,
-        fullName: record.fullName,
-        dateOfBirth: new Date(record.dateOfBirth),
-        gender: record.gender as any,
-        bloodGroup: record.bloodGroup as any,
-        bloodGroupSource: (record.bloodGroupSource || 'UNKNOWN') as any,
-        addressLine1: record.addressLine1 || null,
-        addressLine2: record.addressLine2 || null,
-        district: record.district,
-        stateProvince: record.stateProvince,
-        pinCode: record.pinCode,
-        countryCode: 'IN',
-        emergencyContactName: record.emergencyContactName || '',
-        emergencyContactPhone: record.emergencyContactPhone || '',
-        emergencyContactRelation: record.emergencyContactRelation || '',
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_PROFILE_CREATE]', err.message));
+    if (process.env.DATABASE_URL && prisma.profile?.create) {
+      prisma.profile.create({
+        data: {
+          id: record.id,
+          accountId: record.accountId,
+          fullName: record.fullName,
+          dateOfBirth: new Date(record.dateOfBirth),
+          gender: record.gender as any,
+          bloodGroup: record.bloodGroup as any,
+          bloodGroupSource: (record.bloodGroupSource || 'UNKNOWN') as any,
+          addressLine1: record.addressLine1 || null,
+          addressLine2: record.addressLine2 || null,
+          district: record.district,
+          stateProvince: record.stateProvince,
+          pinCode: record.pinCode,
+          countryCode: 'IN',
+          emergencyContactName: record.emergencyContactName || '',
+          emergencyContactPhone: record.emergencyContactPhone || '',
+          emergencyContactRelation: record.emergencyContactRelation || '',
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_PROFILE_CREATE]', err.message));
+    }
 
     return record;
   }
@@ -942,15 +955,17 @@ class PersistentDataStore {
     this.data.clientIds.push(record);
     this.persistSync();
 
-    prisma.clientId.create({
-      data: {
-        id: record.id,
-        accountId: record.accountId,
-        clientId: record.clientId,
-        checksum: record.checksum,
-        isActive: true,
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_CLIENT_ID_WRITE]', err.message));
+    if (process.env.DATABASE_URL && prisma.clientId?.create) {
+      prisma.clientId.create({
+        data: {
+          id: record.id,
+          accountId: record.accountId,
+          clientId: record.clientId,
+          checksum: record.checksum,
+          isActive: true,
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_CLIENT_ID_WRITE]', err.message));
+    }
 
     return record;
   }
@@ -978,18 +993,20 @@ class PersistentDataStore {
     this.data.cards.push(record);
     this.persistSync();
 
-    prisma.card.create({
-      data: {
-        id: record.id,
-        clientIdFk: record.clientIdFk,
-        accountId: record.accountId,
-        cardNumber: record.cardNumber,
-        version: record.version,
-        status: record.status as any,
-        activationCodeHash: record.activationCodeHash,
-        expiresAt: new Date(record.expiresAt),
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_CARD_WRITE]', err.message));
+    if (process.env.DATABASE_URL && prisma.card?.create) {
+      prisma.card.create({
+        data: {
+          id: record.id,
+          clientIdFk: record.clientIdFk,
+          accountId: record.accountId,
+          cardNumber: record.cardNumber,
+          version: record.version,
+          status: record.status as any,
+          activationCodeHash: record.activationCodeHash,
+          expiresAt: new Date(record.expiresAt),
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_CARD_WRITE]', err.message));
+    }
 
     return record;
   }
@@ -1001,14 +1018,16 @@ class PersistentDataStore {
     Object.assign(card, updates, { updatedAt: new Date().toISOString() });
     this.persistSync();
 
-    prisma.card.update({
-      where: { id },
-      data: {
-        status: updates.status ? (updates.status as any) : undefined,
-        activatedAt: updates.activatedAt ? new Date(updates.activatedAt) : undefined,
-        activatedByUserId: updates.activatedByUserId,
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_CARD_UPDATE]', err.message));
+    if (process.env.DATABASE_URL && prisma.card?.update) {
+      prisma.card.update({
+        where: { id },
+        data: {
+          status: updates.status ? (updates.status as any) : undefined,
+          activatedAt: updates.activatedAt ? new Date(updates.activatedAt) : undefined,
+          activatedByUserId: updates.activatedByUserId,
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_CARD_UPDATE]', err.message));
+    }
 
     return card;
   }
@@ -1024,16 +1043,18 @@ class PersistentDataStore {
     this.data.qrTokens.push(record);
     this.persistSync();
 
-    prisma.qrToken.create({
-      data: {
-        id: record.id,
-        cardId: record.cardId,
-        token: record.tokenRaw,
-        tokenType: record.tokenType as any,
-        isRevoked: record.isRevoked,
-        expiresAt: new Date(record.expiresAt),
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_QR_WRITE]', err.message));
+    if (process.env.DATABASE_URL && prisma.qrToken?.create) {
+      prisma.qrToken.create({
+        data: {
+          id: record.id,
+          cardId: record.cardId,
+          token: record.tokenRaw,
+          tokenType: record.tokenType as any,
+          isRevoked: record.isRevoked,
+          expiresAt: new Date(record.expiresAt),
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_QR_WRITE]', err.message));
+    }
 
     return record;
   }
@@ -1054,10 +1075,12 @@ class PersistentDataStore {
     });
     this.persistSync();
 
-    prisma.qrToken.updateMany({
-      where: { cardId },
-      data: { isRevoked: true },
-    }).catch((err: any) => console.warn('[POSTGRES_QR_REVOKE]', err.message));
+    if (process.env.DATABASE_URL && prisma.qrToken?.updateMany) {
+      prisma.qrToken.updateMany({
+        where: { cardId },
+        data: { isRevoked: true },
+      }).catch((err: any) => console.warn('[POSTGRES_QR_REVOKE]', err.message));
+    }
   }
 
   public incrementQrScanCount(tokenId: string): void {
@@ -1105,19 +1128,21 @@ class PersistentDataStore {
     this.data.auditLogs.push(record);
     this.persistSync();
 
-    prisma.auditLog.create({
-      data: {
-        id: record.id,
-        actorId: record.actorId || null,
-        actorRole: record.actorRole || 'SYSTEM',
-        action: record.action,
-        targetResource: record.targetResource,
-        targetId: record.targetId || null,
-        ipAddress: record.ipAddress || null,
-        userAgent: record.userAgent || null,
-        metadata: record.metadata ? JSON.stringify(record.metadata) : undefined,
-      },
-    }).catch((err: any) => console.warn('[POSTGRES_AUDIT_WRITE_NOTICE]', err.message));
+    if (process.env.DATABASE_URL && prisma.auditLog?.create) {
+      prisma.auditLog.create({
+        data: {
+          id: record.id,
+          actorId: record.actorId || null,
+          actorRole: record.actorRole || 'SYSTEM',
+          action: record.action,
+          targetResource: record.targetResource,
+          targetId: record.targetId || null,
+          ipAddress: record.ipAddress || null,
+          userAgent: record.userAgent || null,
+          metadata: record.metadata ? JSON.stringify(record.metadata) : undefined,
+        },
+      }).catch((err: any) => console.warn('[POSTGRES_AUDIT_WRITE_NOTICE]', err.message));
+    }
 
     return record;
   }

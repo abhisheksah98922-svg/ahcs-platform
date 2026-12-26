@@ -3,28 +3,28 @@
     {
       "id": "usr-stg-applicant-01",
       "mobileNumber": "+919000000101",
-      "mobileVerifiedAt": "2026-12-26T06:53:13.023Z",
+      "mobileVerifiedAt": "2026-12-26T11:38:50.680Z",
       "email": "applicant.staging@ahcs.invalid",
-      "emailVerifiedAt": "2026-12-26T06:53:13.023Z",
+      "emailVerifiedAt": "2026-12-26T11:38:50.680Z",
       "role": "PATIENT",
       "status": "ACTIVE",
       "authProvider": "HYBRID",
       "googleSub": null,
-      "createdAt": "2026-12-26T06:53:13.023Z",
-      "updatedAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z",
+      "updatedAt": "2026-12-26T11:38:50.680Z"
     },
     {
       "id": "usr-stg-officer-01",
       "mobileNumber": "+919000000901",
-      "mobileVerifiedAt": "2026-12-26T06:53:13.023Z",
+      "mobileVerifiedAt": "2026-12-26T11:38:50.680Z",
       "email": "officer.staging@ahcs.invalid",
-      "emailVerifiedAt": "2026-12-26T06:53:13.023Z",
+      "emailVerifiedAt": "2026-12-26T11:38:50.680Z",
       "role": "VERIFICATION_OFFICER",
       "status": "ACTIVE",
       "authProvider": "HYBRID",
       "googleSub": null,
-      "createdAt": "2026-12-26T06:53:13.023Z",
-      "updatedAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z",
+      "updatedAt": "2026-12-26T11:38:50.680Z"
     }
   ],
   "sessions": [],
@@ -34,16 +34,16 @@
       "userId": "usr-stg-applicant-01",
       "accountNumber": "STG-ACC-000101",
       "state": "PENDING_VERIFICATION",
-      "createdAt": "2026-12-26T06:53:13.023Z",
-      "updatedAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z",
+      "updatedAt": "2026-12-26T11:38:50.680Z"
     },
     {
       "id": "acc-stg-officer-01",
       "userId": "usr-stg-officer-01",
       "accountNumber": "STG-ACC-000901",
       "state": "VERIFIED_ACTIVE",
-      "createdAt": "2026-12-26T06:53:13.023Z",
-      "updatedAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z",
+      "updatedAt": "2026-12-26T11:38:50.680Z"
     }
   ],
   "profiles": [
@@ -64,21 +64,21 @@
       "emergencyContactPhone": "+919000000199",
       "emergencyContactRel": "Sibling",
       "photoUrl": null,
-      "createdAt": "2026-12-26T06:53:13.023Z",
-      "updatedAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z",
+      "updatedAt": "2026-12-26T11:38:50.680Z"
     }
   ],
   "verificationRequests": [
     {
       "id": "vreq-stg-0001",
       "accountId": "acc-stg-applicant-01",
-      "status": "PENDING_REVIEW",
+      "status": "SUBMITTED",
       "riskFlags": [],
       "reviewNotes": "Synthetic staging application ready for officer review.",
       "assignedOfficerId": null,
       "reviewedAt": null,
-      "createdAt": "2026-12-26T06:53:13.023Z",
-      "updatedAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z",
+      "updatedAt": "2026-12-26T11:38:50.680Z"
     }
   ],
   "verificationDocuments": [
@@ -92,7 +92,7 @@
       "filePath": "synthetic://staging-only-no-real-document",
       "fileMimeType": "application/pdf",
       "fileSizeBytes": 1024,
-      "createdAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z"
     }
   ],
   "clientIds": [],
@@ -113,7 +113,7 @@
         "isolated": true,
         "syntheticOnly": true
       },
-      "createdAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z"
     }
   ],
   "providers": [
@@ -135,10 +135,10 @@
       "partnerTier": "STANDARD",
       "operatingHours": "09:00 AM - 06:00 PM",
       "status": "VERIFIED",
-      "verifiedAt": "2026-12-26T06:53:13.023Z",
+      "verifiedAt": "2026-12-26T11:38:50.680Z",
       "verifiedByOfficerId": "usr-stg-officer-01",
-      "createdAt": "2026-12-26T06:53:13.023Z",
-      "updatedAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z",
+      "updatedAt": "2026-12-26T11:38:50.680Z"
     },
     {
       "id": "PRV-STG-002",
@@ -158,10 +158,10 @@
       "partnerTier": "STANDARD",
       "operatingHours": "08:00 AM - 05:00 PM",
       "status": "VERIFIED",
-      "verifiedAt": "2026-12-26T06:53:13.023Z",
+      "verifiedAt": "2026-12-26T11:38:50.680Z",
       "verifiedByOfficerId": "usr-stg-officer-01",
-      "createdAt": "2026-12-26T06:53:13.023Z",
-      "updatedAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z",
+      "updatedAt": "2026-12-26T11:38:50.680Z"
     }
   ],
   "medicalRecords": [],
@@ -183,7 +183,7 @@
       "category": "SYSTEM",
       "channel": "IN_APP",
       "isRead": false,
-      "createdAt": "2026-12-26T06:53:13.023Z"
+      "createdAt": "2026-12-26T11:38:50.680Z"
     }
   ],
   "cardDeliveries": [],
