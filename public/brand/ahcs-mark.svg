@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" role="img" aria-label="AHCS Shield Mark">
+  <path d="M21 6.5L5.5 11.2C4.6 11.5 4 12.3 4 13.2V24.6C4 35.1 11.2 42.3 21 46.2C30.8 42.3 38 35.1 38 24.6V13.2C38 12.3 37.4 11.5 36.5 11.2L21 6.5Z" fill="#0B2342"/>
+  <rect x="17.8" y="17" width="6.4" height="17" rx="1.2" fill="#FFFFFF"/>
+  <rect x="12.5" y="22.3" width="17" height="6.4" rx="1.2" fill="#FFFFFF"/>
+  <rect x="28.5" y="5" width="7" height="7" rx="1.3" fill="#00B38F"/>
+  <rect x="37" y="1.5" width="5.5" height="5.5" rx="1" fill="#36C5D8"/>
+  <rect x="37.2" y="9.2" width="4.8" height="4.8" rx="0.9" fill="#00D2A8"/>
+</svg>

@@ -175,7 +175,7 @@ export default function CorporatePortalPage() {
 
           <button
             onClick={() => setIsRegisterOrgOpen(true)}
-            className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0 shadow-md shadow-blue-700/20"
+            className="px-4 py-2.5 bg-[#00B38F] hover:bg-[#009E7E] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0 shadow-sm"
           >
             <Plus className="w-4 h-4" />
             <span>Register New Company</span>
@@ -183,11 +183,11 @@ export default function CorporatePortalPage() {
         </div>
 
         {/* Privacy Barrier Notice */}
-        <div className="bg-emerald-50 border border-emerald-200 p-4 sm:p-5 rounded-2xl flex items-start gap-3.5 text-xs text-emerald-900">
-          <EyeOff className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+        <div className="bg-[#E6F7F2] border border-[#BEE9DC] p-4 sm:p-5 rounded-2xl flex items-start gap-3.5 text-xs text-[#0B2342]">
+          <EyeOff className="w-5 h-5 text-[#00B38F] shrink-0 mt-0.5" />
           <div className="leading-relaxed">
-            <strong className="text-emerald-950 font-bold block mb-0.5">Corporate Privacy Barrier Guaranteed by Architecture:</strong>
-            Employers and HR admins can sponsor cards and verify issuance status, but are <strong>strictly prohibited</strong> by cryptographic role guards from accessing employee clinical records, diagnoses, prescription details, or emergency profiles.
+            <strong className="text-[#0B2342] font-bold block mb-0.5">Organization View — Privacy Protected:</strong>
+            Shows aggregate membership status only. Employers and HR admins are <strong>strictly prohibited</strong> from accessing employee clinical records, diagnoses, prescriptions, or emergency profiles.
           </div>
         </div>
 

@@ -1,213 +1,243 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { 
-  Search, 
-  MapPin, 
-  Building2, 
-  Stethoscope, 
-  FlaskConical, 
-  Pill, 
-  ShieldCheck, 
-  Phone, 
-  ArrowRight,
-  Filter,
-  CheckCircle2,
-  Calendar
+import {
+  Search,
+  MapPin,
+  ChevronRight,
+  Building2,
+  ShieldCheck,
+  Info,
+  Plus,
+  Minus,
 } from 'lucide-react';
 
+interface ProviderRecord {
+  id: string;
+  name: string;
+  category?: string;
+  city?: string;
+  state?: string;
+  address?: string;
+  services?: string[];
+  status?: string;
+}
+
 export default function FindCarePage() {
-  const [providers, setProviders] = useState<any[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [searchTerm, setSearchTerm] = useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
-  const [selectedCity, setSelectedCity] = useState<string>('ALL');
+  const [query, setQuery] = useState('');
+  const [city, setCity] = useState('');
+  const [providers, setProviders] = useState<ProviderRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const loadProviders = async (searchTerm = '', selectedCity = '') => {
+    setLoading(true);
+    setError('');
+    try {
+      const params = new URLSearchParams({ status: 'VERIFIED' });
+      if (searchTerm.trim()) params.set('q', searchTerm.trim());
+      if (selectedCity) params.set('city', selectedCity);
+      const res = await fetch(`/api/v1/providers?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not load directory.');
+      setProviders(Array.isArray(data.providers) ? data.providers : []);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to query healthcare directory.');
+      setProviders([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    fetch('/api/v1/providers?status=VERIFIED')
-      .then(res => res.json())
-      .then(data => {
-        if (data.providers) {
-          setProviders(data.providers);
-        }
-      })
-      .catch(err => console.error('Error fetching providers:', err))
-      .finally(() => setLoading(false));
+    loadProviders();
   }, []);
 
-  const cities = Array.from(new Set(providers.map(p => p.city))).filter(Boolean);
-
-  const filteredProviders = providers.filter(p => {
-    const matchesSearch = 
-      p.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.address?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.pinCode?.includes(searchTerm) ||
-      p.services?.some((s: string) => s.toLowerCase().includes(searchTerm.toLowerCase()));
-
-    const matchesCategory = selectedCategory === 'ALL' || p.category === selectedCategory;
-    const matchesCity = selectedCity === 'ALL' || p.city === selectedCity;
-
-    return matchesSearch && matchesCategory && matchesCity;
-  });
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    loadProviders(query, city);
+  };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+    <div className="bg-[#F5F8FC] min-h-screen py-10 sm:py-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+        {/* Header — Board 02 Directory */}
+        <div>
+          <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#00876C]">
+            HEALTHCARE DIRECTORY
+          </div>
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0B2342] tracking-tight mt-1">
+            Find a healthcare facility near you
+          </h1>
+          <p className="text-sm text-[#64748B] mt-1">
+            Search verified clinics, diagnostic centres and care facilities enrolled on AHCS.
+          </p>
+        </div>
 
-      <main className="flex-1">
-        {/* Hero Search */}
-        <section className="bg-gradient-to-b from-blue-900 via-slate-900 to-slate-900 text-white py-14 px-4 sm:px-6 lg:px-8">
-          <div className="max-w-6xl mx-auto">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 text-blue-300 text-xs font-semibold mb-3 border border-blue-500/30">
-              <Search className="w-4 h-4" />
-              <span>Real-Time Provider Directory</span>
+        {/* Search Filter Bar */}
+        <form
+          onSubmit={handleSearch}
+          className="bg-white rounded-2xl border border-[#DFE7F0] p-3 shadow-subtle grid grid-cols-1 md:grid-cols-12 gap-3"
+        >
+          <div className="md:col-span-6 relative">
+            <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by service or facility (e.g., diagnostics, clinic)"
+              className="w-full pl-10 pr-3 py-2.5 text-sm bg-[#F5F8FC] border border-[#DFE7F0] rounded-xl text-[#0B2342] placeholder-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#00B38F]"
+            />
+          </div>
+          <div className="md:col-span-4 relative">
+            <MapPin className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <select
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              className="w-full pl-10 pr-3 py-2.5 text-sm bg-[#F5F8FC] border border-[#DFE7F0] rounded-xl text-[#0B2342] focus:outline-none focus:ring-2 focus:ring-[#00B38F]"
+            >
+              <option value="">All cities</option>
+              <option value="Bengaluru">Bengaluru</option>
+              <option value="Delhi">Delhi NCR</option>
+              <option value="Hyderabad">Hyderabad</option>
+              <option value="Mumbai">Mumbai</option>
+              <option value="Chennai">Chennai</option>
+              <option value="Kolkata">Kolkata</option>
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <button
+              type="submit"
+              className="w-full h-full min-h-[42px] bg-[#00B38F] hover:bg-[#009E7E] text-white font-semibold text-sm rounded-xl transition-colors"
+            >
+              Search
+            </button>
+          </div>
+        </form>
+
+        {/* Results + Map Split — Board 02 Exact Composition */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Verified List */}
+          <div className="lg:col-span-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-[#0B2342]">
+                Verified Facilities ({loading ? '…' : providers.length})
+              </h2>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#00876C]">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Live directory query
+              </span>
             </div>
-            <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-              Find Participating Healthcare Providers
-            </h1>
-            <p className="mt-2 text-slate-300 text-xs sm:text-sm max-w-2xl leading-relaxed">
-              Search verified partner hospitals, specialized clinics, and diagnostic labs where your AHCS Client ID is recognized.
-            </p>
 
-            {/* Search and Filters Bar */}
-            <div className="mt-8 bg-white rounded-2xl p-3 sm:p-4 shadow-xl border border-slate-100 text-slate-800">
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-6 relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                  <input
-                    type="text"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Search by hospital, clinic name, specialty or PIN code..."
-                    className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+            {error && (
+              <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                {error}
+              </div>
+            )}
+
+            {loading ? (
+              <div className="space-y-3">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="h-24 rounded-2xl bg-white border border-[#DFE7F0] animate-pulse" />
+                ))}
+              </div>
+            ) : providers.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-[#DFE7F0] p-8 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-[#E6F7F2] text-[#00B38F] flex items-center justify-center mx-auto">
+                  <Building2 className="w-6 h-6" />
                 </div>
-
-                <div className="sm:col-span-3">
-                  <select
-                    value={selectedCategory}
-                    onChange={(e) => setSelectedCategory(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+                <h3 className="text-base font-bold text-[#0B2342]">
+                  Network Enrollment Coming Soon
+                </h3>
+                <p className="text-xs text-[#64748B] max-w-sm mx-auto leading-relaxed">
+                  No verified healthcare facilities match this search yet. AHCS only displays providers after verifying establishment licensing and security compliance.
+                </p>
+                <div className="pt-2 flex flex-wrap justify-center gap-2">
+                  <Link
+                    href="/provider/register"
+                    className="px-4 py-2 rounded-lg bg-[#00B38F] hover:bg-[#009E7E] text-white text-xs font-semibold"
                   >
-                    <option value="ALL">All Provider Types</option>
-                    <option value="HOSPITAL">Hospitals</option>
-                    <option value="CLINIC">Clinics</option>
-                    <option value="LABORATORY">Diagnostic Labs</option>
-                    <option value="PHARMACY">Pharmacies</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-3">
-                  <select
-                    value={selectedCity}
-                    onChange={(e) => setSelectedCity(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+                    Register a Facility
+                  </Link>
+                  <Link
+                    href="/network"
+                    className="px-4 py-2 rounded-lg bg-[#F5F8FC] text-[#0B2342] text-xs font-semibold border border-[#DFE7F0]"
                   >
-                    <option value="ALL">All Cities</option>
-                    {cities.map((city, idx) => (
-                      <option key={idx} value={city}>{city}</option>
-                    ))}
-                  </select>
+                    How Verification Works
+                  </Link>
                 </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {providers.map((p) => (
+                  <Link
+                    key={p.id}
+                    href={`/providers/${p.id}`}
+                    className="flex items-center justify-between gap-4 bg-white rounded-2xl border border-[#DFE7F0] p-4 shadow-subtle hover:border-[#00B38F] hover:shadow-card transition-all group"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-14 h-14 rounded-xl bg-[#E6F7F2] text-[#00B38F] flex items-center justify-center shrink-0">
+                        <Building2 className="w-6 h-6" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#0B2342] truncate group-hover:text-[#00876C]">
+                          {p.name}
+                        </div>
+                        <div className="text-xs text-[#64748B] flex items-center gap-1 mt-0.5">
+                          <MapPin className="w-3 h-3 text-[#00B38F]" />
+                          <span className="truncate">{[p.city, p.state].filter(Boolean).join(', ') || 'India'}</span>
+                        </div>
+                        <div className="text-[11px] text-[#475569] mt-0.5 truncate">
+                          {p.category || 'Healthcare Facility'}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#00B38F] shrink-0" />
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right Map Panel — Honest unconfigured map status */}
+          <div className="lg:col-span-6">
+            <div className="relative rounded-2xl border border-[#DFE7F0] bg-[#EAF2EE] overflow-hidden shadow-subtle min-h-[360px] flex flex-col items-center justify-center p-8 text-center">
+              {/* Subtle geometric street grid SVG backdrop matching Board 02 */}
+              <svg
+                className="absolute inset-0 w-full h-full opacity-55 pointer-events-none"
+                viewBox="0 0 600 400"
+                preserveAspectRatio="xMidYMid slice"
+              >
+                <rect width="600" height="400" fill="#E8F0EB" />
+                <path d="M0 110 L600 180 M0 270 L600 220 M160 0 L210 400 M400 0 L360 400" stroke="#FFFFFF" strokeWidth="14" />
+                <path d="M470 0 C430 120, 520 240, 440 400" stroke="#BBDDF0" strokeWidth="26" fill="none" />
+                <rect x="60" y="30" width="90" height="60" rx="8" fill="#D5E8DC" />
+                <rect x="240" y="250" width="100" height="75" rx="8" fill="#D5E8DC" />
+              </svg>
+
+              {/* Map UI Zoom Chrome */}
+              <div className="absolute right-3 bottom-3 flex flex-col bg-white rounded-lg border border-[#DFE7F0] shadow-subtle overflow-hidden z-10">
+                <span className="p-2 text-[#64748B] border-b border-[#DFE7F0]" aria-hidden="true"><Plus className="w-3.5 h-3.5" /></span>
+                <span className="p-2 text-[#64748B]" aria-hidden="true"><Minus className="w-3.5 h-3.5" /></span>
+              </div>
+
+              <div className="relative z-10 bg-white/95 backdrop-blur-sm rounded-2xl border border-[#DFE7F0] shadow-card p-5 max-w-sm space-y-2">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#00876C] bg-[#E6F7F2] px-2.5 py-1 rounded-full">
+                  <Info className="w-3.5 h-3.5" />
+                  <span>Interactive Map Pending Configuration</span>
+                </div>
+                <h3 className="text-sm font-bold text-[#0B2342]">
+                  Location Pins Activate With Map API
+                </h3>
+                <p className="text-xs text-[#64748B] leading-relaxed">
+                  Real GPS facility pins display once a maps provider key (e.g. Mapbox / Google Maps) is configured and facilities complete verification.
+                </p>
               </div>
             </div>
           </div>
-        </section>
-
-        {/* Results */}
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
-              {loading ? 'Searching network providers...' : `${filteredProviders.length} Participating Providers Found`}
-            </h2>
-            <Link href="/network" className="text-xs text-blue-600 hover:underline font-semibold">
-              View Network Statistics →
-            </Link>
-          </div>
-
-          {loading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {[1, 2, 3, 4, 5, 6].map(i => (
-                <div key={i} className="bg-white rounded-2xl border border-slate-200 p-6 animate-pulse space-y-4">
-                  <div className="h-6 bg-slate-100 rounded w-3/4"></div>
-                  <div className="h-4 bg-slate-100 rounded w-1/2"></div>
-                  <div className="h-16 bg-slate-50 rounded"></div>
-                </div>
-              ))}
-            </div>
-          ) : filteredProviders.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center max-w-lg mx-auto">
-              <Building2 className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-              <h3 className="font-bold text-slate-800 text-base mb-1">No matching providers found</h3>
-              <p className="text-xs text-slate-500 mb-4">Try clearing filters or searching with a different city name.</p>
-              <button
-                onClick={() => { setSearchTerm(''); setSelectedCategory('ALL'); setSelectedCity('ALL'); }}
-                className="px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-semibold"
-              >
-                Reset All Filters
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredProviders.map(provider => (
-                <div 
-                  key={provider.id}
-                  className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col justify-between hover:border-blue-400 transition-all"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2 mb-3">
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 uppercase tracking-wide">
-                        {provider.category}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Verified Partner</span>
-                      </span>
-                    </div>
-
-                    <h3 className="font-bold text-slate-900 text-base mb-1">
-                      {provider.name}
-                    </h3>
-                    <div className="flex items-start gap-1.5 text-xs text-slate-500 mb-3">
-                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                      <span>{provider.address}, {provider.city}, {provider.state} - {provider.pinCode}</span>
-                    </div>
-
-                    {provider.services && provider.services.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mb-4">
-                        {provider.services.slice(0, 3).map((s: string, idx: number) => (
-                          <span key={idx} className="text-[10px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
-                            {s}
-                          </span>
-                        ))}
-                        {provider.services.length > 3 && (
-                          <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-md">
-                            +{provider.services.length - 3} more
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-                    <div className="text-xs text-slate-500">
-                      Reg: <span className="font-mono text-slate-700">{provider.registrationNumber}</span>
-                    </div>
-                    <Link
-                      href={`/providers/${provider.id}`}
-                      className="px-3 py-1.5 bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1"
-                    >
-                      <span>View Details</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </main>
-
+        </div>
+      </div>
     </div>
   );
 }

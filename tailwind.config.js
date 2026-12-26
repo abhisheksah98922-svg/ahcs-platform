@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  darkMode: 'class',
   content: [
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
     "./pages/**/*.{js,ts,jsx,tsx,mdx}",
@@ -10,51 +11,77 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // AHCS Design System Core Brand Tokens
+        // AHCS 2.0 Design System — Board 08 Authoritative Palette
+        navy: {
+          DEFAULT: '#0B2342',
+          deep: '#07172C',
+          light: '#14355E',
+          muted: '#244A75',
+        },
+        teal: {
+          DEFAULT: '#00B38F',
+          hover: '#009E7E',
+          dark: '#00876C',
+          bright: '#00D2A8',
+          cyan: '#36C5D8',
+        },
+        mint: {
+          DEFAULT: '#E6F7F2',
+          soft: '#F0FBF8',
+          border: '#BEE9DC',
+        },
+        mist: {
+          DEFAULT: '#F5F8FC',
+          alt: '#EEF4FA',
+          border: '#DFE7F0',
+        },
+        // Semantic aliases kept backward-compatible
         primary: {
-          DEFAULT: '#102A43', // Deep medical navy
-          light: '#1F3D5B',
-          dark: '#0B1D2F',
+          DEFAULT: '#0B2342',
+          light: '#14355E',
+          dark: '#07172C',
         },
         secondary: {
-          DEFAULT: '#1769AA', // Professional healthcare blue
+          DEFAULT: '#1769AA',
           light: '#2884CD',
           dark: '#104F82',
         },
         accent: {
-          DEFAULT: '#0F9D8A', // Healthcare Teal
-          light: '#13BBA4',
-          dark: '#0B7A6B',
+          DEFAULT: '#00B38F',
+          light: '#00D2A8',
+          dark: '#00876C',
         },
         canvas: {
-          DEFAULT: '#F5F8FC', // Main page background
-          subtle: '#EEF3F9',
+          DEFAULT: '#F5F8FC',
+          subtle: '#EEF4FA',
         },
         card: {
-          DEFAULT: '#FFFFFF', // Card background
-          subtle: '#F8FAFD',
+          DEFAULT: '#FFFFFF',
+          subtle: '#F8FBFE',
         },
         content: {
-          primary: '#172B4D',   // Primary text
-          secondary: '#62748A', // Secondary text
+          primary: '#172B4D',
+          secondary: '#64748B',
           muted: '#8A99AD',
         },
         border: {
-          soft: '#DFE7F0',      // Soft divider borders
+          soft: '#DFE7F0',
           DEFAULT: '#DFE7F0',
-          focus: '#1769AA',
+          focus: '#00B38F',
         },
         status: {
-          success: '#16835F',
-          warning: '#B7791F',
-          error: '#C53030',
+          success: '#16865C',
+          warning: '#D99A24',
+          error: '#DC2626',
         },
-        // Legacy backward-compatibility tokens
         ahcs: {
-          navy: '#102A43',
-          'navy-dark': '#0B1D2F',
-          teal: '#0F9D8A',
+          navy: '#0B2342',
+          'navy-dark': '#07172C',
+          teal: '#00B38F',
+          mint: '#E6F7F2',
+          mist: '#F5F8FC',
           blue: '#1769AA',
+          cyan: '#36C5D8',
           surface: '#FFFFFF',
           canvas: '#F5F8FC',
           border: '#DFE7F0',
@@ -62,6 +89,7 @@ module.exports = {
       },
       fontFamily: {
         sans: [
+          'var(--font-inter)',
           'Inter',
           'system-ui',
           '-apple-system',
@@ -72,9 +100,25 @@ module.exports = {
         ],
       },
       boxShadow: {
-        'subtle': '0 1px 3px 0 rgba(16, 42, 67, 0.04), 0 1px 2px -1px rgba(16, 42, 67, 0.04)',
-        'card': '0 4px 14px 0 rgba(16, 42, 67, 0.06)',
-        'elevated': '0 12px 28px -4px rgba(16, 42, 67, 0.1)',
+        'subtle': '0 1px 3px 0 rgba(11, 35, 66, 0.05), 0 1px 2px -1px rgba(11, 35, 66, 0.04)',
+        'card': '0 6px 20px -4px rgba(11, 35, 66, 0.08), 0 2px 6px -2px rgba(11, 35, 66, 0.04)',
+        'card-hover': '0 14px 32px -6px rgba(11, 35, 66, 0.14), 0 4px 10px -2px rgba(0, 179, 143, 0.08)',
+        'id-card': '0 22px 45px -12px rgba(11, 35, 66, 0.28), 0 8px 18px -6px rgba(0, 179, 143, 0.16)',
+        'elevated': '0 12px 28px -4px rgba(11, 35, 66, 0.12)',
+      },
+      keyframes: {
+        'float-soft': {
+          '0%, 100%': { transform: 'translateY(0px) rotate(-2deg)' },
+          '50%': { transform: 'translateY(-8px) rotate(-1.5deg)' },
+        },
+        'fade-up': {
+          '0%': { opacity: '0', transform: 'translateY(16px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
+      },
+      animation: {
+        'float-soft': 'float-soft 6s ease-in-out infinite',
+        'fade-up': 'fade-up 0.55s ease-out both',
       },
     },
   },

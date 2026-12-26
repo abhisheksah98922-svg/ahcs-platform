@@ -2,128 +2,131 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { 
-  Stethoscope, 
-  Search, 
-  Calendar, 
-  FileText, 
-  ShieldAlert, 
-  CreditCard, 
+import {
+  LayoutDashboard,
+  Search,
+  Calendar,
+  FileText,
+  ShieldAlert,
+  CreditCard,
   ArrowRight,
-  Building2,
-  Lock,
-  CheckCircle2
+  Stethoscope,
+  ClipboardCheck,
+  Settings,
 } from 'lucide-react';
+import { PortalShell, PortalNavItem } from '@/components/PortalShell';
+
+const PROVIDER_NAV: PortalNavItem[] = [
+  { label: 'Dashboard', href: '/provider', icon: LayoutDashboard },
+  { label: 'Patient Lookup', href: '/provider/portal', icon: Search },
+  { label: 'Access Requests', href: '/provider/members', icon: ClipboardCheck },
+  { label: 'Appointments', href: '/provider/appointments', icon: Calendar },
+  { label: 'Records', href: '/provider/records', icon: FileText },
+  { label: 'Emergency', href: '/provider/emergency', icon: ShieldAlert },
+  { label: 'Profile & Settings', href: '/provider/profile', icon: Settings },
+];
 
 export default function ProviderDashboardPage() {
   const providerModules = [
     {
-      title: 'Clinical Encounter & Rx',
-      desc: 'Lookup patient by Client ID, request consent, record diagnosis, and dispense digital prescriptions.',
+      title: 'Patient Lookup (Consent Required)',
+      desc: 'Search a patient by AHCS Health ID with their explicit consent to review permitted care information.',
       href: '/provider/portal',
-      icon: Stethoscope,
-      badge: 'Active Terminal'
+      icon: Search,
+      badge: 'Consent Gate',
     },
     {
       title: 'Scheduled Appointments',
       desc: 'Review outpatient visits booked by verified AHCS members at your healthcare establishment.',
       href: '/provider/appointments',
       icon: Calendar,
-      badge: 'Schedule'
+      badge: 'Schedule',
     },
     {
       title: 'Member Verification',
-      desc: 'Validate client credentials, verify physical NFC smart card status, and check active memberships.',
+      desc: 'Validate client credentials and check active card status without exposing private records.',
       href: '/provider/members',
-      icon: Search,
-      badge: 'Lookup'
+      icon: Stethoscope,
+      badge: 'Verify',
     },
     {
       title: 'Emergency Break-Glass',
-      desc: 'Initiate emergency clinical lookup with mandatory audit justification and instant logging.',
+      desc: 'Initiate authenticated emergency lookup with mandatory documented reason and audit logging.',
       href: '/provider/emergency',
       icon: ShieldAlert,
-      badge: 'Life-Safety'
+      badge: 'Audited',
     },
     {
-      title: 'Uploaded Clinical Records',
-      desc: 'Access patient records granted through active consent sessions.',
+      title: 'Permitted Clinical Records',
+      desc: 'Access patient documents granted strictly through active time-limited consent sessions.',
       href: '/provider/records',
       icon: FileText,
-      badge: 'Encrypted Vault'
+      badge: 'Encrypted',
     },
     {
-      title: 'Concession & Benefits Grid',
-      desc: 'Inspect approved partner concessions, OPD discounts, and diagnostic fee waivers.',
+      title: 'Network Terms & Profile',
+      desc: 'Inspect facility registration details and participating network commitments.',
       href: '/provider/benefits',
       icon: CreditCard,
-      badge: 'Agreement'
-    }
+      badge: 'Facility',
+    },
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
-
-      <main className="flex-1 py-10 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full space-y-8">
-        {/* Header */}
-        <div className="bg-gradient-to-r from-teal-950 via-slate-900 to-blue-950 text-white p-8 rounded-3xl shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 border border-teal-800/40">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/20 text-teal-300 text-xs font-semibold mb-2 border border-teal-500/30">
-              <Stethoscope className="w-4 h-4" />
-              <span>Participating Healthcare Provider Terminal</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              Provider Clinical & Encounter Console
-            </h1>
-            <p className="text-xs text-slate-300 mt-1 max-w-xl">
-              Verify members, request consent-directed medical records, and log clinical diagnoses.
-            </p>
-          </div>
-
+    <PortalShell
+      roleLabel="Provider"
+      portalTitle="Healthcare Provider Dashboard"
+      portalSubtitle="Consent-based patient access and care coordination."
+      bannerBadge="PROVIDER PORTAL"
+      bannerImage="/images/doctor-consult.jpg"
+      navItems={PROVIDER_NAV}
+    >
+      <div className="space-y-6">
+        {/* Consent Rule Notice */}
+        <div className="bg-[#E6F7F2] border border-[#BEE9DC] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#0B2342]">
+          <span>
+            <strong>Strict Consent Barrier:</strong> Access to patient records is granted only after explicit member consent or an authenticated emergency break-glass request.
+          </span>
           <Link
             href="/provider/portal"
-            className="px-5 py-3 bg-teal-500 hover:bg-teal-600 text-slate-950 font-black text-xs sm:text-sm rounded-xl transition-all shadow-md shrink-0"
+            className="px-4 py-2 rounded-lg bg-[#00B38F] hover:bg-[#009E7E] text-white font-bold shrink-0 text-center"
           >
-            Launch Patient Terminal →
+            Launch Patient Lookup →
           </Link>
         </div>
 
-        {/* Modules Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {providerModules.map((m, idx) => {
-            const IconComp = m.icon;
+        {/* Module Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {providerModules.map((m) => {
+            const Icon = m.icon;
             return (
-              <div 
-                key={idx}
-                className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col justify-between shadow-xs hover:border-teal-400 hover:shadow-md transition-all group"
+              <Link
+                key={m.title}
+                href={m.href}
+                className="group bg-white rounded-2xl border border-[#DFE7F0] p-6 flex flex-col justify-between shadow-subtle hover:border-[#00B38F] hover:shadow-card transition-all"
               >
                 <div>
                   <div className="flex items-center justify-between mb-4">
-                    <div className="w-10 h-10 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center group-hover:bg-teal-600 group-hover:text-white transition-colors">
-                      <IconComp className="w-5 h-5" />
+                    <div className="w-10 h-10 rounded-xl bg-[#E6F7F2] text-[#00B38F] flex items-center justify-center group-hover:bg-[#00B38F] group-hover:text-white transition-colors">
+                      <Icon className="w-5 h-5" />
                     </div>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#F5F8FC] text-[#475569] border border-[#DFE7F0]">
                       {m.badge}
                     </span>
                   </div>
-
-                  <h3 className="font-bold text-slate-900 text-base mb-2">{m.title}</h3>
-                  <p className="text-xs text-slate-600 leading-relaxed mb-6">{m.desc}</p>
+                  <h2 className="font-bold text-[#0B2342] text-base mb-1.5">{m.title}</h2>
+                  <p className="text-xs text-[#64748B] leading-relaxed">{m.desc}</p>
                 </div>
 
-                <Link
-                  href={m.href}
-                  className="inline-flex items-center justify-between w-full py-2 px-3 rounded-lg text-xs font-bold bg-slate-50 hover:bg-teal-600 hover:text-white text-slate-800 transition-all"
-                >
-                  <span>Open {m.title.split(' ')[0]}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-              </div>
+                <div className="pt-4 mt-4 border-t border-[#DFE7F0] flex items-center justify-between text-xs font-bold text-[#00876C]">
+                  <span>Open module</span>
+                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </Link>
             );
           })}
         </div>
-      </main>
-
-    </div>
+      </div>
+    </PortalShell>
   );
 }
