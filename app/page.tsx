@@ -106,7 +106,7 @@ const FAQS = [
   },
   {
     q: 'How do I get an AHCS Health Card?',
-    a: 'Verify your contact details, complete your personal profile, upload your supporting identity evidence, and submit your application. A permanent AHCS Client ID and digital Health Card are generated only after authorized officer review and approval.',
+    a: 'Public online enrollment is opening soon while live SMS OTP, private encrypted storage, and security screening are finalized. Once open, you will verify your contact details, complete your profile, submit supporting identity proof, and receive a permanent AHCS Client ID and digital Health Card only after authorized officer review and approval.',
   },
   {
     q: 'Where can I use the AHCS Health Card?',
@@ -157,7 +157,7 @@ export default function HomePage() {
                   href="/apply"
                   className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#00B38F] hover:bg-[#009E7E] text-white text-sm font-semibold shadow-card transition-all hover:-translate-y-0.5"
                 >
-                  <span>Apply for AHCS Health Card</span>
+                  <span>Enrollment Opening Soon</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
 
@@ -168,6 +168,9 @@ export default function HomePage() {
                   <span>Verify Card</span>
                 </Link>
               </div>
+              <p className="text-[12px] text-[#475569] font-medium">
+                New public applications are paused while live verification infrastructure is completed. Existing members can sign in or verify an issued card status anytime.
+              </p>
 
               {/* 4 Compact Value Icons Row matching Board 07 */}
               <div className="pt-4 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-6 gap-y-3 text-[12px] font-semibold text-[#0B2342]">
@@ -292,10 +295,10 @@ export default function HomePage() {
                 GET STARTED
               </div>
               <h2 className="text-[28px] sm:text-[32px] font-extrabold text-[#0B2342] tracking-tight leading-tight">
-                Enroll in 4 simple steps
+                How enrollment will work
               </h2>
               <p className="text-sm text-[#64748B]">
-                Create your private health identity and submit your application for officer review.
+                Planned 4-step enrollment flow — public applications are opening soon pending live verification readiness.
               </p>
             </Reveal>
 

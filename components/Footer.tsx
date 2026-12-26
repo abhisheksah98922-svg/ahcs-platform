@@ -58,7 +58,7 @@ export const Footer = () => {
           <div className="lg:col-span-2 space-y-3">
             <h4 className="text-white font-bold text-[12px]">Health Card</h4>
             <ul className="space-y-2 text-[12px] text-slate-300">
-              <li><Link href="/apply" className="hover:text-[#00D2A8] transition-colors">Apply for Health Card</Link></li>
+              <li><Link href="/apply" className="hover:text-[#00D2A8] transition-colors">Enrollment Status (Opening Soon)</Link></li>
               <li><Link href="/verify" className="hover:text-[#00D2A8] transition-colors">Verify Card</Link></li>
               <li><Link href="/health-card" className="hover:text-[#00D2A8] transition-colors">Card Studio & Specs</Link></li>
               <li><Link href="/emergency" className="hover:text-[#00D2A8] transition-colors">Emergency Access</Link></li>

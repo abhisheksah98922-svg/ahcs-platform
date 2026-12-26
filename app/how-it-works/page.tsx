@@ -43,7 +43,7 @@ export default function HowItWorksPage() {
             From signup to a verified private Health ID
           </h1>
           <p className="text-sm sm:text-base text-[#64748B] max-w-2xl mx-auto">
-            A transparent, officer-reviewed process ensures verified identities and consent-controlled care coordination.
+            Planned transparent, officer-reviewed process for verified identities and consent-controlled care coordination. Public enrollment is opening soon.
           </p>
         </div>
       </section>
@@ -71,12 +71,12 @@ export default function HowItWorksPage() {
 
         <div className="bg-white rounded-3xl border border-[#DFE7F0] p-8 flex flex-col sm:flex-row items-center justify-between gap-6 shadow-subtle">
           <div className="space-y-1 text-center sm:text-left">
-            <h2 className="text-xl font-extrabold text-[#0B2342]">Start your AHCS application</h2>
-            <p className="text-xs text-[#64748B]">Verify your contact details to begin step 1.</p>
+            <h2 className="text-xl font-extrabold text-[#0B2342]">Public enrollment is opening soon</h2>
+            <p className="text-xs text-[#64748B]">Check current enrollment availability or preview the AHCS Health Card studio.</p>
           </div>
           <div className="flex flex-wrap gap-3">
             <Link href="/apply" className="px-6 py-3 rounded-xl bg-[#00B38F] hover:bg-[#009E7E] text-white text-xs font-bold inline-flex items-center gap-1.5">
-              <span>Apply for Health Card</span>
+              <span>Enrollment Status</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
             <Link href="/health-card" className="px-5 py-3 rounded-xl bg-[#F5F8FC] text-[#0B2342] text-xs font-bold border border-[#DFE7F0]">

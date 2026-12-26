@@ -246,7 +246,7 @@ export const Navbar = () => {
                 href="/apply"
                 className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#00B38F] hover:bg-[#009E7E] text-white text-xs sm:text-[13px] font-semibold shadow-sm transition-all hover:-translate-y-0.5 whitespace-nowrap"
               >
-                <span>Apply for Health Card</span>
+                <span>Enrollment Opening Soon</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
 
@@ -306,7 +306,7 @@ export const Navbar = () => {
                 href="/apply"
                 className="py-2.5 text-center text-xs font-bold text-white bg-[#00B38F] rounded-xl"
               >
-                Apply Now
+                Opening Soon
               </Link>
             </div>
           </div>
