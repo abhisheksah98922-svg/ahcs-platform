@@ -1,6 +1,23 @@
 import crypto from 'crypto';
 
 /**
+ * Default synthetic test accounts permitted to use staging test OTP.
+ * Non-allowlisted real numbers/emails NEVER receive a test OTP even in Preview.
+ */
+export const DEFAULT_STAGING_TEST_ALLOWLIST: readonly string[] = [
+  '+919000000101',
+  'applicant.staging@ahcs.invalid',
+  '+919000000901',
+  'officer.staging@ahcs.invalid',
+];
+
+function normalizeIdentifier(identifier: string): string {
+  const trimmed = identifier.trim().toLowerCase();
+  if (trimmed.includes('@')) return trimmed;
+  return trimmed.replace(/[^0-9+]/g, '');
+}
+
+/**
  * Returns true ONLY in isolated staging / Vercel Preview environments.
  * Strictly returns false on production (`VERCEL_ENV === 'production'`).
  */
@@ -15,6 +32,34 @@ export function isStagingMode(): boolean {
 }
 
 /**
+ * Returns the active staging test OTP allowlist (defaults + optional env CSV).
+ */
+export function getStagingTestAllowlist(): Set<string> {
+  const list = new Set<string>(
+    DEFAULT_STAGING_TEST_ALLOWLIST.map((item) => normalizeIdentifier(item))
+  );
+  const extra = process.env.STAGING_TEST_OTP_ALLOWLIST;
+  if (extra) {
+    for (const entry of extra.split(',')) {
+      const normalized = normalizeIdentifier(entry);
+      if (normalized) list.add(normalized);
+    }
+  }
+  return list;
+}
+
+/**
+ * Strictly returns true ONLY when:
+ *  1. `VERCEL_ENV !== 'production'`
+ *  2. Isolated staging mode is active (`preview` or `AHCS_STAGING_MODE=true`)
+ *  3. The identifier is explicitly on the synthetic test allowlist
+ */
+export function isStagingTestOtpAllowed(identifier: string): boolean {
+  if (!isStagingMode() || !identifier) return false;
+  return getStagingTestAllowlist().has(normalizeIdentifier(identifier));
+}
+
+/**
  * Ephemeral staging-only HMAC secret derived purely from staging env
  * (never reuses production SESSION_SECRET or live credentials).
  */
@@ -24,14 +69,14 @@ export function getStagingSigningSecret(): string {
 
 /**
  * Deterministic time-windowed test OTP (changes every 10 minutes) used ONLY
- * when `isStagingMode()` is true, allowing reliable testing across stateless
- * serverless preview functions without real SMS/email secrets.
+ * when `isStagingTestOtpAllowed(identifier)` is true, allowing reliable testing
+ * for allowlisted synthetic accounts across stateless serverless previews.
  */
 export function deriveStagingTestOtp(identifier: string): string {
-  if (!isStagingMode()) {
-    throw new Error('Staging test OTP is strictly forbidden outside isolated staging.');
+  if (!isStagingTestOtpAllowed(identifier)) {
+    throw new Error('Staging test OTP is strictly forbidden outside allowlisted synthetic staging accounts.');
   }
-  const normalized = identifier.trim().toLowerCase();
+  const normalized = normalizeIdentifier(identifier);
   const bucket = Math.floor(Date.now() / (10 * 60 * 1000));
   const digest = crypto
     .createHmac('sha256', getStagingSigningSecret())
@@ -46,6 +91,9 @@ export function deriveStagingTestOtp(identifier: string): string {
  * ONLY in isolated staging mode when DATABASE_URL is absent.
  */
 export function createStagingSignedToken(userId: string, ttlMs: number): string {
+  if (!isStagingMode()) {
+    throw new Error('Staging signed tokens are strictly forbidden outside isolated staging.');
+  }
   const exp = Date.now() + ttlMs;
   const payload = `${userId}.${exp}`;
   const sig = crypto

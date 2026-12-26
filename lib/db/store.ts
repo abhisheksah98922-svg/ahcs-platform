@@ -195,6 +195,9 @@ class PersistentDataStore {
   }
 
   private async hydrateFromPostgres() {
+    if (!process.env.DATABASE_URL) {
+      return;
+    }
     try {
       // 1. Users
       const dbUsers = await prisma.user.findMany();
@@ -1061,6 +1064,10 @@ class PersistentDataStore {
 
   public findQrTokenByRaw(tokenRaw: string): QrTokenRecord | undefined {
     return this.data.qrTokens.find(t => t.tokenRaw === tokenRaw && !t.isRevoked);
+  }
+
+  public findQrTokenByRawIncludingRevoked(tokenRaw: string): QrTokenRecord | undefined {
+    return this.data.qrTokens.find(t => t.tokenRaw === tokenRaw);
   }
 
   public findActiveQrTokenByCardId(cardId: string): QrTokenRecord | undefined {

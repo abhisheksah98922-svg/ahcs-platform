@@ -75,21 +75,21 @@ export default function HomeCarePage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+    <div className="min-h-screen bg-[#F5F8FC] flex flex-col font-sans">
 
       <main className="flex-1">
-        {/* Header */}
-        <section className="bg-gradient-to-b from-blue-900 to-slate-900 text-white py-14 px-4 sm:px-6 lg:px-8">
+        {/* Header — Unified Board 08 Navy/Teal */}
+        <section className="relative overflow-hidden bg-gradient-to-br from-[#0B2342] via-[#10325C] to-[#0B2342] text-white py-14 px-4 sm:px-6 lg:px-8">
           <div className="max-w-6xl mx-auto">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 text-blue-300 text-xs font-semibold mb-3 border border-blue-500/30">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#00B38F]/20 text-[#8AE8D2] text-xs font-semibold mb-3 border border-[#00B38F]/35">
               <Home className="w-4 h-4" />
               <span>Verified Home Healthcare</span>
             </div>
-            <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-              Professional Home Nursing & Elder Care Assistance
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+              Home Nursing & Elder Care Coordination
             </h1>
-            <p className="mt-3 text-slate-300 text-sm sm:text-base max-w-2xl leading-relaxed">
-              Certified nurses, geriatric caregivers, and physiotherapists delivered to your doorstep. Safe, supervised, and connected to your AHCS health records.
+            <p className="mt-3 text-slate-200/90 text-sm sm:text-base max-w-2xl leading-relaxed">
+              Request supportive home nursing, geriatric caregiving, or rehabilitation coordination — subject to approved participating provider availability in your area.
             </p>
           </div>
         </section>
@@ -109,10 +109,10 @@ export default function HomeCarePage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
             {/* Left: Services info */}
             <div className="lg:col-span-5 space-y-6">
-              <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-                <h2 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-indigo-600" />
-                  <span>Available Home Care Services</span>
+              <div className="bg-white rounded-2xl p-6 border border-[#DFE7F0] shadow-subtle">
+                <h2 className="text-lg font-extrabold text-[#0B2342] mb-4 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-[#00B38F]" />
+                  <span>Supportive Care Scope</span>
                 </h2>
                 <div className="space-y-4 text-xs sm:text-sm text-slate-700">
                   <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">

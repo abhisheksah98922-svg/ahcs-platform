@@ -1,12 +1,18 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/auth/sessions';
+import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
 import { hashDocumentNumber, evaluateDuplicateProbability } from '@/lib/duplicate-detector';
 import { sendApplicationReceivedEmail } from '@/lib/email/mailer';
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireAuth();
+    const auth = await getCurrentUser();
+    if (!auth) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required before submitting verification documents.' },
+        { status: 401 }
+      );
+    }
     const account = db.findAccountByUserId(auth.user.id);
     const profile = account ? db.findProfileByAccountId(account.id) : null;
 
@@ -14,6 +20,23 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { success: false, error: 'Please complete your profile before submitting verification documents' },
         { status: 400 }
+      );
+    }
+
+    const existingReq = db.findVerificationRequestByAccountId(account.id);
+    if (
+      account.state === 'CLIENT_ID_ACTIVE' ||
+      existingReq?.status === 'VERIFIED'
+    ) {
+      return NextResponse.json(
+        { success: false, error: 'Your identity is already verified and an AHCS Client ID has been issued.' },
+        { status: 409 }
+      );
+    }
+    if (existingReq && (existingReq.status === 'SUBMITTED' || existingReq.status === 'UNDER_REVIEW')) {
+      return NextResponse.json(
+        { success: false, error: 'An application is already under review. Duplicate submissions are blocked.' },
+        { status: 409 }
       );
     }
 

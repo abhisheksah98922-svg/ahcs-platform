@@ -5,6 +5,7 @@ import { db } from '@/lib/db/store';
 import { generateAhcsClientId } from '@/lib/client-id';
 import { generateSecureAccessToken, generateCardActivationCode } from '@/lib/tokens';
 import { sendApplicationApprovedEmail, sendApplicationRejectedEmail } from '@/lib/email/mailer';
+import { isStagingMode } from '@/lib/staging';
 
 export async function POST(request: Request) {
   try {
@@ -127,6 +128,27 @@ export async function POST(request: Request) {
       });
 
       return NextResponse.json({ success: true, status: 'CORRECTION_REQUIRED' });
+    }
+
+    // Idempotency guard: prevent repeated approvals / duplicate issuance
+    if (verifReq.status === 'VERIFIED') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'This verification request has already been approved. Duplicate issuance is blocked.',
+        },
+        { status: 409 }
+      );
+    }
+
+    if (decision === 'APPROVE' && verifReq.status === 'REJECTED') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Rejected applications cannot be approved directly. Applicant must resubmit with updated information.',
+        },
+        { status: 409 }
+      );
     }
 
     // --- APPROVAL WORKFLOW (ATOMIC ISSUANCE) ---
@@ -263,7 +285,10 @@ export async function POST(request: Request) {
       qrToken: {
         token: tokenRaw,
       },
-      activationCode: rawActivationCode || undefined, // Provided for testing delivery
+      activationCode:
+        isStagingMode() || process.env.NODE_ENV !== 'production'
+          ? rawActivationCode || undefined
+          : undefined,
     });
   } catch (err: any) {
     console.error('Officer Decision Error:', err);

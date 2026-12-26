@@ -47,7 +47,7 @@ const SERVICES_GRID = [
     title: 'Teleconsultation',
     desc: 'Consult a doctor online',
     href: '/services/telemedicine',
-    image: '/images/doctor-consult.jpg',
+    image: '/images/service-telemedicine.jpg',
     icon: Video,
   },
   {
@@ -75,7 +75,7 @@ const SERVICES_GRID = [
     title: 'Pharmacy Access',
     desc: 'Prescription fulfillment guidance',
     href: '/services/pharmacy',
-    image: '/images/service-mobile-clinic.jpg',
+    image: '/images/service-pharmacy.jpg',
     icon: Pill,
   },
 ];

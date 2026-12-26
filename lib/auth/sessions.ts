@@ -87,20 +87,18 @@ export async function getCurrentUser(): Promise<AuthenticatedContext | null> {
     }
   }
 
-  // Serverless Cold-Start Fallback: Direct PostgreSQL lookup if not in memory cache
+  // Serverless Cold-Start Fallback: Direct PostgreSQL lookup using real Prisma schema fields
   if (!session && process.env.DATABASE_URL && prisma.session?.findUnique) {
     try {
       const dbSession = await prisma.session.findUnique({
-        where: { tokenHash: sessionTokenHash },
+        where: { sessionTokenHash },
         include: {
           user: {
             include: {
-              accounts: {
-                include: {
-                  profile: true,
-                  clientId: true,
-                  cards: true,
-                },
+              userRoles: true,
+              profile: true,
+              clientIdRecord: {
+                include: { cardTokens: true },
               },
             },
           },
@@ -109,20 +107,30 @@ export async function getCurrentUser(): Promise<AuthenticatedContext | null> {
 
       if (dbSession && !dbSession.revokedAt && new Date(dbSession.expiresAt) > new Date()) {
         const u = dbSession.user;
-        if (!u || u.status === 'SUSPENDED' || u.status === 'LOCKED') return null;
+        if (!u || !u.isActive) return null;
 
-        const primaryAccount = u.accounts?.[0];
+        const activeRole = u.userRoles?.find((r: any) => !r.revokedAt)?.role || 'CITIZEN';
+        const mappedRole: Role =
+          activeRole === 'PLATFORM_ADMIN'
+            ? 'SUPER_ADMIN'
+            : activeRole === 'CITIZEN'
+              ? 'PATIENT'
+              : (activeRole as Role);
+
+        const p = u.profile;
+        const cid = u.clientIdRecord;
+
         return {
           user: {
             id: u.id,
-            mobileNumber: u.mobileNumber,
-            mobileVerifiedAt: u.mobileVerifiedAt ? u.mobileVerifiedAt.toISOString() : null,
-            email: u.email,
-            emailVerifiedAt: u.emailVerifiedAt ? u.emailVerifiedAt.toISOString() : null,
-            role: u.role as any,
-            status: u.status as any,
-            authProvider: u.authProvider as any,
-            googleSub: u.googleSub,
+            mobileNumber: u.phone,
+            mobileVerifiedAt: u.phoneVerifiedAt ? u.phoneVerifiedAt.toISOString() : null,
+            email: null,
+            emailVerifiedAt: null,
+            role: mappedRole,
+            status: u.isActive ? 'ACTIVE' : 'SUSPENDED',
+            authProvider: 'MOBILE_OTP',
+            googleSub: null,
             createdAt: u.createdAt.toISOString(),
             updatedAt: u.updatedAt.toISOString(),
           },
@@ -136,56 +144,38 @@ export async function getCurrentUser(): Promise<AuthenticatedContext | null> {
             createdAt: dbSession.createdAt.toISOString(),
             revokedAt: null,
           },
-          account: primaryAccount ? {
-            id: primaryAccount.id,
-            userId: primaryAccount.userId,
-            accountNumber: primaryAccount.accountNumber,
-            state: primaryAccount.state as any,
-            createdAt: primaryAccount.createdAt.toISOString(),
-            updatedAt: primaryAccount.updatedAt.toISOString(),
-          } : undefined,
-          profile: primaryAccount?.profile ? {
-            id: primaryAccount.profile.id,
-            accountId: primaryAccount.profile.accountId,
-            fullName: primaryAccount.profile.fullName,
-            dateOfBirth: primaryAccount.profile.dateOfBirth.toISOString().split('T')[0],
-            gender: primaryAccount.profile.gender as any,
-            bloodGroup: primaryAccount.profile.bloodGroup as any,
-            bloodGroupSource: (primaryAccount.profile.bloodGroupSource || 'UNKNOWN') as any,
-            addressLine1: primaryAccount.profile.addressLine1 || '',
-            addressLine2: primaryAccount.profile.addressLine2 || '',
-            district: primaryAccount.profile.district,
-            stateProvince: primaryAccount.profile.stateProvince,
-            pinCode: primaryAccount.profile.pinCode,
-            countryCode: 'IN',
-            emergencyContactName: primaryAccount.profile.emergencyContactName || '',
-            emergencyContactPhone: primaryAccount.profile.emergencyContactPhone || '',
-            emergencyContactRelation: primaryAccount.profile.emergencyContactRelation || '',
-            createdAt: primaryAccount.profile.createdAt.toISOString(),
-            updatedAt: primaryAccount.profile.updatedAt.toISOString(),
-          } : undefined,
-          clientId: primaryAccount?.clientId ? {
-            id: primaryAccount.clientId.id,
-            accountId: primaryAccount.clientId.accountId,
-            clientId: primaryAccount.clientId.clientId,
-            checksum: primaryAccount.clientId.checksum,
-            issuedAt: primaryAccount.clientId.issuedAt.toISOString(),
-            isActive: primaryAccount.clientId.isActive,
-          } : undefined,
-          card: primaryAccount?.cards?.[0] ? {
-            id: primaryAccount.cards[0].id,
-            clientIdFk: primaryAccount.cards[0].clientIdFk,
-            accountId: primaryAccount.cards[0].accountId,
-            cardNumber: primaryAccount.cards[0].cardNumber,
-            version: primaryAccount.cards[0].version,
-            status: primaryAccount.cards[0].status as any,
-            activationCodeHash: primaryAccount.cards[0].activationCodeHash,
-            activatedAt: primaryAccount.cards[0].activatedAt ? primaryAccount.cards[0].activatedAt.toISOString() : null,
-            activatedByUserId: primaryAccount.cards[0].activatedByUserId,
-            expiresAt: primaryAccount.cards[0].expiresAt.toISOString(),
-            createdAt: primaryAccount.cards[0].createdAt.toISOString(),
-            updatedAt: primaryAccount.cards[0].updatedAt.toISOString(),
-          } : undefined,
+          profile: p
+            ? {
+                id: p.id,
+                accountId: u.id,
+                fullName: p.fullName,
+                dateOfBirth: p.dateOfBirth.toISOString().split('T')[0],
+                gender: p.gender as any,
+                bloodGroup: p.bloodGroup as any,
+                bloodGroupSource: (p.bloodGroupVerified ? 'DOCUMENT_VERIFIED' : 'SELF_REPORTED') as any,
+                addressLine1: p.addressLine1 || '',
+                addressLine2: '',
+                district: p.city,
+                stateProvince: p.state,
+                pinCode: p.pincode,
+                countryCode: 'IN',
+                emergencyContactName: p.emergencyContactName || '',
+                emergencyContactPhone: p.emergencyContactPhone || '',
+                emergencyContactRelation: '',
+                createdAt: p.createdAt.toISOString(),
+                updatedAt: p.updatedAt.toISOString(),
+              }
+            : undefined,
+          clientId: cid
+            ? {
+                id: cid.id,
+                accountId: u.id,
+                clientId: cid.clientId,
+                checksum: cid.clientId.slice(-1),
+                issuedAt: (cid.issuedAt || cid.createdAt).toISOString(),
+                isActive: cid.status === 'ACTIVE' || cid.status === 'VERIFIED',
+              }
+            : undefined,
         };
       }
     } catch (e: any) {

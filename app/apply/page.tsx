@@ -52,6 +52,7 @@ export default function CardApplicationPage() {
   const [otpChannel, setOtpChannel] = useState<'EMAIL' | 'SMS'>('EMAIL');
   const [otpRecipient, setOtpRecipient] = useState<string>('');
   const [resendCooldown, setResendCooldown] = useState<number>(0);
+  const [stagingDevCode, setStagingDevCode] = useState<string>('');
 
   // Step 2: Profile Details
   const [fullName, setFullName] = useState<string>('');
@@ -187,6 +188,7 @@ export default function CardApplicationPage() {
 
       setIsOtpSent(true);
       setOtpCode('');
+      setStagingDevCode(data.stagingTestMode && data.devCode ? data.devCode : '');
       setOtpChannel(data.channel || (cleanEmail ? 'EMAIL' : 'SMS'));
       setOtpRecipient(data.recipient || cleanEmail || cleanDigits);
       setSuccessNotice(data.message || `Verification code sent to ${data.recipient || cleanEmail}`);
@@ -442,17 +444,17 @@ export default function CardApplicationPage() {
                       placeholder="e.g. yourname@gmail.com"
                       className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
-                    <span className="text-[11px] text-slate-400 mt-1 block">
-                      Live delivery powered by Gmail SMTP security infrastructure.
+                    <span className="text-[11px] text-[#64748B] mt-1 block">
+                      Sent via configured email/SMS gateway. Only allowlisted synthetic test accounts receive a staging test OTP.
                     </span>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      10-Digit Mobile Number <span className="text-slate-400 font-normal">(Optional)</span>
+                    <label className="block text-xs font-semibold text-[#0B2342] mb-1">
+                      10-Digit Mobile Number <span className="text-[#64748B] font-normal">(Optional)</span>
                     </label>
                     <div className="flex">
-                      <span className="inline-flex items-center px-3.5 rounded-l-xl border border-r-0 border-slate-300 bg-slate-50 text-slate-500 text-sm font-semibold">
+                      <span className="inline-flex items-center px-3.5 rounded-l-xl border border-r-0 border-[#DFE7F0] bg-[#F5F8FC] text-[#64748B] text-sm font-semibold">
                         +91
                       </span>
                       <input
@@ -461,7 +463,7 @@ export default function CardApplicationPage() {
                         value={mobileNumber}
                         onChange={e => setMobileNumber(e.target.value.replace(/[^0-9]/g, ''))}
                         placeholder="e.g. 9876543210"
-                        className="w-full rounded-r-xl border border-slate-300 px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="w-full rounded-r-xl border border-[#DFE7F0] px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#00B38F]"
                       />
                     </div>
                   </div>
@@ -470,19 +472,29 @@ export default function CardApplicationPage() {
                     type="button"
                     disabled={loading || (!emailAddress.includes('@') && mobileNumber.length !== 10)}
                     onClick={handleSendOtp}
-                    className="w-full py-3.5 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-bold rounded-full text-xs transition-colors shadow-md shadow-blue-700/20"
+                    className="w-full py-3.5 bg-[#00B38F] hover:bg-[#009E7E] disabled:opacity-50 text-white font-bold rounded-full text-xs transition-colors shadow-sm"
                   >
-                    {loading ? 'Dispatching Live OTP...' : 'Send 6-Digit Verification Code'}
+                    {loading ? 'Dispatching OTP...' : 'Send 6-Digit Verification Code'}
                   </button>
                 </div>
               ) : (
                 <div className="space-y-5">
-                  <div className="bg-blue-50 p-4 rounded-2xl border border-blue-200 text-xs text-blue-950 flex items-start gap-2.5">
-                    <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-                    <div>
-                      <strong className="font-bold">Real OTP Code Dispatched:</strong> Sent to <strong>{otpRecipient}</strong>. Please check your inbox (and spam/promotions folder) and enter the 6-digit code.
+                  {stagingDevCode ? (
+                    <div className="bg-amber-50 p-4 rounded-2xl border border-amber-300 text-xs text-amber-950 flex items-start gap-2.5">
+                      <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <strong className="font-bold">STAGING TEST OTP (Allowlisted Synthetic Account):</strong>{' '}
+                        Use code <span className="font-mono font-extrabold text-sm px-1.5 py-0.5 rounded bg-white border border-amber-300">{stagingDevCode}</span>. Disabled in production.
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="bg-[#E6F7F2] p-4 rounded-2xl border border-[#BEE9DC] text-xs text-[#0B2342] flex items-start gap-2.5">
+                      <CheckCircle2 className="w-5 h-5 text-[#00B38F] shrink-0 mt-0.5" />
+                      <div>
+                        <strong className="font-bold">Verification Code Dispatched:</strong> Sent to <strong>{otpRecipient}</strong>. Please check your inbox or messages and enter the 6-digit code.
+                      </div>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -505,7 +517,7 @@ export default function CardApplicationPage() {
                     type="button"
                     disabled={loading || otpCode.length !== 6}
                     onClick={handleVerifyOtp}
-                    className="w-full py-3.5 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-bold rounded-full text-xs transition-colors shadow-md shadow-blue-700/20"
+                    className="w-full py-3.5 bg-[#0B2342] hover:bg-[#14355E] disabled:opacity-50 text-white font-bold rounded-full text-xs transition-colors shadow-sm"
                   >
                     {loading ? 'Verifying Code...' : 'Verify OTP & Continue'}
                   </button>

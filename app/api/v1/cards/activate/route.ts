@@ -1,11 +1,17 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth } from '@/lib/auth/sessions';
+import { getCurrentUser } from '@/lib/auth/sessions';
 import { db } from '@/lib/db/store';
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireAuth();
+    const auth = await getCurrentUser();
+    if (!auth) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required to activate your health card.' },
+        { status: 401 }
+      );
+    }
     const account = db.findAccountByUserId(auth.user.id);
 
     if (!account) {

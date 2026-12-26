@@ -15,6 +15,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Printer,
+  Download,
+  KeyRound,
 } from 'lucide-react';
 import { PortalShell, PortalNavItem } from '@/components/PortalShell';
 import { AhcsSmartCard } from '@/components/AhcsSmartCard';
@@ -35,6 +37,7 @@ export default function DashboardCardPage() {
   const [loading, setLoading] = useState(true);
   const [actionMessage, setActionMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [activationCode, setActivationCode] = useState('');
   const [busy, setBusy] = useState(false);
 
   const loadData = async () => {
@@ -55,11 +58,37 @@ export default function DashboardCardPage() {
     loadData();
   }, []);
 
-  const handleReplace = async (reason: 'LOST' | 'DAMAGED_REPLACE') => {
+  const handleActivate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activationCode.trim()) return;
+    setBusy(true);
+    setActionMessage('');
+    setErrorMessage('');
+    try {
+      const res = await fetch('/api/v1/cards/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activationCode: activationCode.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) setErrorMessage(data.error || 'Could not activate card.');
+      else {
+        setActionMessage('Your AHCS Health Card is now ACTIVE and ready for QR verification & PDF download.');
+        setActivationCode('');
+        await loadData();
+      }
+    } catch {
+      setErrorMessage('Network error while activating card.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReplace = async (reason: 'LOST' | 'DAMAGED') => {
     const label =
       reason === 'LOST'
-        ? 'Block this card immediately and issue a new replacement reference?'
-        : 'Request a replacement card reference?';
+        ? 'Revoke this card and issue a new replacement card reference?'
+        : 'Issue a replacement card reference for this damaged card?';
     if (!confirm(label)) return;
     setBusy(true);
     setActionMessage('');
@@ -71,13 +100,41 @@ export default function DashboardCardPage() {
         body: JSON.stringify({ reason }),
       });
       const data = await res.json();
-      if (!res.ok) setErrorMessage(data.error || 'Could not update card.');
+      if (!res.ok) setErrorMessage(data.error || 'Could not replace card.');
       else {
-        setActionMessage('Card status updated successfully.');
+        setActionMessage(
+          data.activationCode
+            ? `Replacement card ${data.card?.cardNumber || ''} issued (PENDING_ACTIVATION). Old QR revoked. Test activation code: ${data.activationCode}`
+            : `Replacement card ${data.card?.cardNumber || ''} issued. Previous card and QR tokens revoked.`
+        );
         await loadData();
       }
     } catch {
-      setErrorMessage('Network error while updating card.');
+      setErrorMessage('Network error while replacing card.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevoke = async () => {
+    if (!confirm('Permanently revoke this card and invalidate its QR verification token?')) return;
+    setBusy(true);
+    setActionMessage('');
+    setErrorMessage('');
+    try {
+      const res = await fetch('/api/v1/cards/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'USER_REPORTED_LOST' }),
+      });
+      const data = await res.json();
+      if (!res.ok) setErrorMessage(data.error || 'Could not revoke card.');
+      else {
+        setActionMessage('Card and QR verification token revoked. Public verification now reports REVOKED.');
+        await loadData();
+      }
+    } catch {
+      setErrorMessage('Network error while revoking card.');
     } finally {
       setBusy(false);
     }
@@ -85,19 +142,31 @@ export default function DashboardCardPage() {
 
   const profile = userData?.profile;
   const activeCard = userData?.cards?.[0] || userData?.card;
-  const clientId = userData?.clientId?.clientId || userData?.clientId || '';
-  const hasIssuedCard = Boolean(clientId && activeCard?.status === 'ACTIVE');
+  const clientId = userData?.clientId?.clientId || (typeof userData?.clientId === 'string' ? userData.clientId : '');
+  const rawQrToken = userData?.qrToken?.token || activeCard?.qrToken || null;
+  const isPendingActivation = Boolean(clientId && activeCard?.status === 'PENDING_ACTIVATION');
+  const isRevoked = Boolean(activeCard?.status === 'REVOKED' || activeCard?.status === 'REPLACED');
+  const hasIssuedActiveCard = Boolean(clientId && activeCard?.status === 'ACTIVE');
+
   const qrUrl =
-    hasIssuedCard && activeCard?.qrToken
-      ? `https://ahcs.in/verify?token=${encodeURIComponent(activeCard.qrToken)}`
+    hasIssuedActiveCard && rawQrToken
+      ? `${typeof window !== 'undefined' ? window.location.origin : 'https://ahcs.in'}/verify?token=${encodeURIComponent(rawQrToken)}`
       : null;
+
+  const cardDisplayStatus = hasIssuedActiveCard
+    ? 'ACTIVE'
+    : isRevoked
+      ? 'REVOKED'
+      : isPendingActivation
+        ? 'PENDING'
+        : 'DEMO';
 
   return (
     <PortalShell
       roleLabel="Member"
       portalTitle="My Smart Health Card"
-      portalSubtitle="View, print, and control your CR80 private AHCS health ID card."
-      bannerBadge={hasIssuedCard ? 'ACTIVE CARD' : 'NOT YET ISSUED'}
+      portalSubtitle="View, activate, download CR80 PDF, and manage your private AHCS health ID card."
+      bannerBadge={hasIssuedActiveCard ? 'ACTIVE CARD' : isPendingActivation ? 'PENDING ACTIVATION' : isRevoked ? 'REVOKED' : 'NOT YET ISSUED'}
       bannerImage="/images/service-elderly-care.jpg"
       navItems={MEMBER_NAV}
     >
@@ -119,31 +188,64 @@ export default function DashboardCardPage() {
         <div className="space-y-6">
           {actionMessage && (
             <div className="p-3.5 rounded-xl bg-[#E6F7F2] border border-[#BEE9DC] text-xs text-[#0B2342] flex items-center gap-2 font-medium">
-              <CheckCircle2 className="w-4 h-4 text-[#00B38F]" />
+              <CheckCircle2 className="w-4 h-4 text-[#00B38F] shrink-0" />
               <span>{actionMessage}</span>
             </div>
           )}
           {errorMessage && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-center gap-2 font-medium">
-              <AlertCircle className="w-4 h-4 text-[#DC2626]" />
+              <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0" />
               <span>{errorMessage}</span>
             </div>
           )}
 
-          {/* Dual CR80 Card Preview / Issued Card */}
+          {isPendingActivation && (
+            <form
+              onSubmit={handleActivate}
+              className="bg-amber-50 border border-amber-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                  <KeyRound className="w-4 h-4" />
+                  <span>Activate Your Issued Card</span>
+                </div>
+                <p className="text-xs text-amber-950/90">
+                  Your permanent Client ID <strong className="font-mono">{clientId}</strong> is approved. Enter your 6-digit activation code to activate QR verification and PDF export.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  type="text"
+                  maxLength={6}
+                  value={activationCode}
+                  onChange={(e) => setActivationCode(e.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder="6-digit code"
+                  className="w-32 px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-mono font-bold text-[#0B2342] focus:outline-none focus:ring-2 focus:ring-[#00B38F]"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || activationCode.length !== 6}
+                  className="px-4 py-2 rounded-xl bg-[#0B2342] hover:bg-[#14355E] disabled:opacity-40 text-white text-xs font-bold"
+                >
+                  Activate
+                </button>
+              </div>
+            </form>
+          )}
+
           <div className="bg-white rounded-3xl border border-[#DFE7F0] p-6 sm:p-8 shadow-subtle space-y-6">
             <AhcsSmartCard
               memberName={profile?.fullName || 'Applicant (Pending)'}
               clientId={clientId || 'PENDING-APPROVAL'}
-              status={hasIssuedCard ? 'ACTIVE' : 'DEMO'}
+              status={cardDisplayStatus}
               photoUrl={null}
               qrValue={qrUrl}
-              isDemo={!hasIssuedCard}
+              isDemo={!hasIssuedActiveCard}
               mode="dual"
-              printable={hasIssuedCard}
+              printable={hasIssuedActiveCard}
             />
 
-            {!hasIssuedCard && (
+            {!clientId && (
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
                 Your permanent AHCS Client ID and functional QR card are issued only after officer verification approval. Complete or track your application from{' '}
                 <Link href="/apply" className="font-bold underline">Apply Profile</Link>.
@@ -151,21 +253,42 @@ export default function DashboardCardPage() {
             )}
 
             <div className="pt-4 border-t border-[#DFE7F0] flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                disabled={!hasIssuedCard}
-                className="px-5 py-2.5 rounded-xl bg-[#0B2342] hover:bg-[#14355E] disabled:opacity-40 text-white text-xs font-bold inline-flex items-center gap-2"
-              >
-                <Printer className="w-4 h-4 text-[#00D2A8]" />
-                <span>Print CR80 Card</span>
-              </button>
+              <div className="flex flex-wrap gap-2">
+                {hasIssuedActiveCard ? (
+                  <a
+                    href="/api/v1/cards/pdf"
+                    className="px-5 py-2.5 rounded-xl bg-[#00B38F] hover:bg-[#009E7E] text-white text-xs font-bold inline-flex items-center gap-2 transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download CR80 PDF</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="px-5 py-2.5 rounded-xl bg-slate-100 text-slate-400 text-xs font-bold inline-flex items-center gap-2 cursor-not-allowed"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download CR80 PDF</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  disabled={!hasIssuedActiveCard}
+                  className="px-4 py-2.5 rounded-xl bg-[#0B2342] hover:bg-[#14355E] disabled:opacity-40 text-white text-xs font-bold inline-flex items-center gap-2"
+                >
+                  <Printer className="w-4 h-4 text-[#00D2A8]" />
+                  <span>Print</span>
+                </button>
+              </div>
 
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={busy || !hasIssuedCard}
-                  onClick={() => handleReplace('DAMAGED_REPLACE')}
+                  disabled={busy || !hasIssuedActiveCard}
+                  onClick={() => handleReplace('DAMAGED')}
                   className="px-4 py-2 rounded-xl bg-[#F5F8FC] hover:bg-[#E6F7F2] disabled:opacity-40 text-[#0B2342] border border-[#DFE7F0] text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <RotateCcw className="w-3.5 h-3.5 text-[#00B38F]" />
@@ -173,12 +296,12 @@ export default function DashboardCardPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={busy || !hasIssuedCard}
-                  onClick={() => handleReplace('LOST')}
+                  disabled={busy || !hasIssuedActiveCard}
+                  onClick={handleRevoke}
                   className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-[#DC2626] border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Lock className="w-3.5 h-3.5" />
-                  <span>Block Lost Card</span>
+                  <span>Revoke Card</span>
                 </button>
               </div>
             </div>

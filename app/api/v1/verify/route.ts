@@ -150,7 +150,7 @@ export async function POST(req: NextRequest) {
 
     // 2. Local / isolated staging store check (never runs against production seed data)
     if (process.env.NODE_ENV !== 'production' || isStagingMode()) {
-      const qr = db.findQrTokenByRaw(normalized);
+      const qr = db.findQrTokenByRawIncludingRevoked(normalized);
       let localCard = qr ? db.findCardById(qr.cardId) : undefined;
       if (!localCard) {
         const cid = db.findClientIdByValue(upper);
@@ -158,12 +158,12 @@ export async function POST(req: NextRequest) {
       }
       if (localCard) {
         const computedStatus =
-          localCard.status === 'ACTIVE'
-            ? 'ACTIVE'
-            : localCard.status === 'SUSPENDED'
-              ? 'SUSPENDED'
-              : localCard.status === 'REVOKED' || localCard.status === 'REPLACED'
-                ? 'REVOKED'
+          qr?.isRevoked || localCard.status === 'REVOKED' || localCard.status === 'REPLACED'
+            ? 'REVOKED'
+            : localCard.status === 'ACTIVE'
+              ? 'ACTIVE'
+              : localCard.status === 'SUSPENDED'
+                ? 'SUSPENDED'
                 : 'INACTIVE';
 
         return NextResponse.json({

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requestOtp } from '@/lib/auth/otp';
-import { isStagingMode } from '@/lib/staging';
+import { isStagingTestOtpAllowed } from '@/lib/staging';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,18 +21,25 @@ export async function POST(request: Request) {
     const result = await requestOtp(identifier, email);
 
     if (!result.success) {
+      const status = result.cooldownRemaining ? 429 : result.gatewayActive === false ? 503 : 400;
       return NextResponse.json(
-        { success: false, error: result.error, cooldownRemaining: result.cooldownRemaining },
-        { status: 429 }
+        {
+          success: false,
+          error: result.error,
+          cooldownRemaining: result.cooldownRemaining,
+          gatewayActive: result.gatewayActive,
+        },
+        { status }
       );
     }
 
-    const stagingTestMode = isStagingMode();
+    const stagingTestMode =
+      isStagingTestOtpAllowed(identifier) || (typeof email === 'string' && isStagingTestOtpAllowed(email));
 
     return NextResponse.json({
       success: true,
       message: stagingTestMode
-        ? 'STAGING TEST OTP generated below (isolated preview only — disabled in production).'
+        ? 'STAGING TEST OTP generated below (allowlisted synthetic account only — disabled in production).'
         : result.channel === 'EMAIL'
           ? `Security OTP dispatched to ${result.recipient}. Please check your inbox.`
           : 'OTP dispatched successfully via SMS.',

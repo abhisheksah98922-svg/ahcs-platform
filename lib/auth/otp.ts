@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { db } from '../db/store';
-import { isStagingMode, deriveStagingTestOtp } from '../staging';
+import { isStagingTestOtpAllowed, deriveStagingTestOtp } from '../staging';
 
 export interface SmsProviderInterface {
   sendOtp(mobile: string, code: string): Promise<{ success: boolean; messageId?: string; error?: string }>;
@@ -27,7 +27,7 @@ const gmailTransporter = isSmtpConfigured
 
 export async function sendEmailOtp(email: string, code: string): Promise<{ success: boolean; messageId?: string; error?: string }> {
   if (!gmailTransporter || !isSmtpConfigured) {
-    console.warn(`[GMAIL_OTP_NOTICE] SMTP credentials not configured. OTP for ${email}: ${code}`);
+    console.warn(`[GMAIL_OTP_NOTICE] SMTP credentials not configured; email OTP dispatch skipped.`);
     return { success: false, error: 'SMTP gateway not configured' };
   }
   try {
@@ -123,9 +123,9 @@ class HybridSmsProvider implements SmsProviderInterface {
       }
     }
 
-    // 3. Fallback: Log to secure audit log
-    console.log(`[SMS_GATEWAY] Dispatched secure OTP to ${mobile}: CODE=${code}`);
-    return { success: true, messageId: `msg_${Date.now()}` };
+    // 3. No live SMS gateway configured — never pretend dispatch succeeded or log raw OTP
+    console.warn('[SMS_GATEWAY_NOTICE] No SMS provider configured; SMS OTP dispatch unavailable.');
+    return { success: false, error: 'SMS gateway not configured' };
   }
 }
 
@@ -184,12 +184,14 @@ export async function requestOtp(identifier: string, email?: string): Promise<{
     };
   }
 
-  const stagingActive = isStagingMode();
+  const stagingAllowlisted =
+    isStagingTestOtpAllowed(lookupKey) ||
+    (targetEmail ? isStagingTestOtpAllowed(targetEmail) : false);
 
   // Generate 6-digit cryptographically secure OTP
-  // In isolated staging/preview mode only, use time-windowed HMAC test OTP so
-  // stateless serverless preview lambdas can verify without external SMS/email secrets.
-  const rawCode = stagingActive
+  // In isolated staging/preview mode only AND strictly for allowlisted synthetic accounts,
+  // use time-windowed HMAC test OTP so stateless previews can verify without live SMS/SMTP.
+  const rawCode = stagingAllowlisted
     ? deriveStagingTestOtp(lookupKey)
     : Math.floor(100000 + crypto.randomInt(900000)).toString();
   const codeHash = hashOtp(rawCode);
@@ -219,22 +221,26 @@ export async function requestOtp(identifier: string, email?: string): Promise<{
 
   let channel: 'EMAIL' | 'SMS' = 'SMS';
   let emailDispatched = false;
+  let smsDispatched = false;
 
-  // 1. Dispatch via Gmail SMTP if email is provided
-  if (targetEmail) {
+  // 1. Dispatch via Gmail SMTP if email is provided and configured
+  if (targetEmail && !stagingAllowlisted) {
     const emailResult = await sendEmailOtp(targetEmail, rawCode);
     if (emailResult.success) {
       emailDispatched = true;
       channel = 'EMAIL';
     }
+  } else if (targetEmail && stagingAllowlisted) {
+    channel = 'EMAIL';
   }
 
-  // 2. Dispatch via SMS if mobile is provided
-  if (cleanMobile) {
-    smsProvider.sendOtp(cleanMobile, rawCode);
+  // 2. Dispatch via SMS if mobile is provided and not using allowlisted staging test OTP
+  if (cleanMobile && !stagingAllowlisted) {
+    const smsResult = await smsProvider.sendOtp(cleanMobile, rawCode);
+    smsDispatched = smsResult.success;
   }
 
-  // Log audit event
+  // Log audit event (strictly privacy-safe: never log raw OTP)
   try {
     db.logAudit({
       actorId: null,
@@ -244,17 +250,29 @@ export async function requestOtp(identifier: string, email?: string): Promise<{
       targetId: lookupKey,
       ipAddress: null,
       userAgent: null,
-      metadata: { identifier: lookupKey, email: targetEmail, channel },
+      metadata: { channel, stagingAllowlisted },
     });
   } catch (err) {
     // Non-blocking audit log
   }
 
-  const hasLiveSmsGateway = Boolean(process.env.FAST2SMS_API_KEY || process.env.TWILIO_ACCOUNT_SID);
-  const isGatewayActive = emailDispatched || hasLiveSmsGateway;
+  const isGatewayActive = emailDispatched || smsDispatched;
 
   const allowTestOtp = process.env.ALLOW_TEST_OTP === 'true';
-  const shouldExposeDevCode = stagingActive || (!isGatewayActive && process.env.NODE_ENV !== 'production' && allowTestOtp);
+  const shouldExposeDevCode =
+    stagingAllowlisted || (!isGatewayActive && process.env.NODE_ENV !== 'production' && allowTestOtp);
+
+  if (!stagingAllowlisted && !isGatewayActive && !shouldExposeDevCode) {
+    return {
+      success: false,
+      gatewayActive: false,
+      channel,
+      error:
+        channel === 'EMAIL'
+          ? 'Email verification service is not configured in this environment. Only allowlisted staging test accounts can request a test OTP.'
+          : 'SMS verification gateway is not configured in this environment. Only allowlisted staging test accounts can request a test OTP.',
+    };
+  }
 
   return {
     success: true,
@@ -274,8 +292,9 @@ export function verifyOtp(identifier: string, enteredCode: string): {
   const isEmail = identifier.includes('@');
   const cleanKey = isEmail ? identifier.trim().toLowerCase() : identifier.replace(/[^0-9+]/g, '');
 
-  // Isolated staging/preview mode ONLY (strictly disabled on production VERCEL_ENV === 'production')
-  if (isStagingMode()) {
+  // Isolated staging/preview mode ONLY & strictly allowlisted synthetic accounts
+  // (strictly disabled on production VERCEL_ENV === 'production')
+  if (isStagingTestOtpAllowed(cleanKey)) {
     const expected = deriveStagingTestOtp(cleanKey);
     if (enteredCode.trim() === expected) {
       return { success: true, email: isEmail ? cleanKey : undefined };

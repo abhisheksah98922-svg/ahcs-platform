@@ -14,8 +14,8 @@ export default function TelemedicinePage() {
       description="Coordinate remote consultations with verified healthcare practitioners without losing track of past prescriptions or reports."
       summary="Share selected medical documents ahead of your call and keep follow-up advice organized in your private account."
       availability="Live video consultation scheduling activates as participating telehealth providers are onboarded."
-      heroImage="/images/doctor-consult.jpg"
-      heroAlt="Doctor consultation prepared for remote follow-up"
+      heroImage="/images/service-telemedicine.jpg"
+      heroAlt="Doctor conducting a remote video teleconsultation on a laptop"
       icon={Video}
       highlights={[
         'Convenient remote follow-up coordination',
